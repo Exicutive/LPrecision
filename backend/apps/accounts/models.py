@@ -42,3 +42,19 @@ class EmailChangeRequest(models.Model):
         indexes = [
             models.Index(fields=("user", "used_at", "-created_at"), name="email_change_user_idx"),
         ]
+
+
+class AuthRateLimit(models.Model):
+    """Database-backed counters so throttles are shared by every web worker."""
+
+    key = models.CharField(max_length=100, unique=True)
+    attempts = models.PositiveIntegerField(default=0)
+    expires_at = models.DateTimeField()
+    locked_until = models.DateTimeField(null=True, blank=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        indexes = [
+            models.Index(fields=("expires_at",), name="auth_rate_expiry_idx"),
+            models.Index(fields=("locked_until",), name="auth_rate_lock_idx"),
+        ]

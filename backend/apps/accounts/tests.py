@@ -128,6 +128,36 @@ class AccountApiTests(TestCase):
 
 		self.assertEqual(response.status_code, 400)
 
+	@override_settings(
+		REGISTRATION_ATTEMPT_LIMIT=5,
+		REGISTRATION_IP_ATTEMPT_LIMIT=1,
+		REGISTRATION_ATTEMPT_WINDOW_SECONDS=60,
+	)
+	def test_registration_is_rate_limited_by_source_address(self):
+		first = self.post_json(
+			'/api/accounts/register/',
+			{
+				'full_name': 'First Person',
+				'email': 'first@example.com',
+				'password': 'A-strong-password-42!',
+			},
+		)
+		# Django rotates the CSRF token after login during the first successful
+		# registration. Use the rotated token for the next state-changing request.
+		self.headers['HTTP_X_CSRFTOKEN'] = self.client.cookies['csrftoken'].value
+		second = self.post_json(
+			'/api/accounts/register/',
+			{
+				'full_name': 'Second Person',
+				'email': 'second@example.com',
+				'password': 'A-strong-password-42!',
+			},
+		)
+
+		self.assertEqual(first.status_code, 201)
+		self.assertEqual(second.status_code, 429)
+		self.assertEqual(second['Retry-After'], '60')
+
 	def test_password_reset_sends_link_without_disclosing_account_existence(self):
 		get_user_model().objects.create_user(
 			username='holder@example.com',
@@ -143,6 +173,23 @@ class AccountApiTests(TestCase):
 		self.assertIn('If an account exists', response.json()['detail'])
 		self.assertEqual(len(mail.outbox), 1)
 		self.assertIn('/api/accounts/password-reset/', mail.outbox[0].body)
+
+	@override_settings(
+		PASSWORD_RESET_ATTEMPT_LIMIT=1,
+		PASSWORD_RESET_IP_ATTEMPT_LIMIT=10,
+		PASSWORD_RESET_ATTEMPT_WINDOW_SECONDS=60,
+	)
+	def test_password_reset_is_rate_limited(self):
+		first = self.post_json(
+			'/api/accounts/password-reset/', {'email': 'holder@example.com'}
+		)
+		second = self.post_json(
+			'/api/accounts/password-reset/', {'email': 'holder@example.com'}
+		)
+
+		self.assertEqual(first.status_code, 200)
+		self.assertEqual(second.status_code, 429)
+		self.assertEqual(second['Retry-After'], '60')
 
 	def test_profile_updates_are_scoped_and_email_changes_require_verification(self):
 		user = get_user_model().objects.create_user(

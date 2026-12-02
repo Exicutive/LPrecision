@@ -18,7 +18,7 @@ function emailField(value = "", locked = false) {
 function passwordResetView() {
   return `<main class="auth-page"><section class="auth-card">
     <aside class="auth-intro"><a class="brand" href="#home">${brand()}</a><div><p class="eyebrow">Account recovery</p><h1>Reset your password securely.</h1><p>Enter your account email address and we will send a secure password reset link if the account exists.</p></div><div class="auth-security"><span>${uiIcon("shield")}</span><p><strong>Privacy first</strong>Recovery links are issued only to the email address on your account.</p></div></aside>
-    <section class="auth-form-wrap"><button class="auth-back" data-action="auth-mode:signin" aria-label="Return to sign in">← Back to sign in</button><div class="auth-form-head"><p class="eyebrow">Password recovery</p><h2>Forgot your password?</h2><p>We will send a link to create a new password.</p></div>
+    <section class="auth-form-wrap"><a class="auth-back" href="${authModeUrl("signin")}" aria-label="Return to sign in">← Back to sign in</a><div class="auth-form-head"><p class="eyebrow">Password recovery</p><h2>Forgot your password?</h2><p>We will send a link to create a new password.</p></div>
       <form id="password-reset-form" class="auth-form"><div class="auth-fields">${emailField()}</div><p class="auth-error" id="auth-error" role="alert" hidden></p>${state.passwordResetNotice ? `<p class="auth-success" role="status">${state.passwordResetNotice}</p>` : ""}<button class="button primary auth-submit" type="submit">Send reset link</button></form>
     </section>
   </section></main>`;
@@ -36,7 +36,7 @@ export function authView() {
   const description = hasInvitation ? `Use ${escapeHtml(isCompanyAdminInvitation ? state.companyAdminInvitation?.email : state.allocationInvitation?.email || "the invited email address")} for this invitation.` : isAdminPortal ? "Sign in with your authorized Platform Admin or Company Admin account to manage company records." : isSignUp ? "Create an account with your email address and password." : "Sign in to your TerraLedger account.";
   const submitLabel = hasInvitation ? (isSignUp ? "Create account and accept invitation" : "Sign in and accept invitation") : isAdminPortal ? "Sign in to workspace" : isSignUp ? "Create account" : "Sign in";
   const nameField = isSignUp ? `<div class="field"><label for="auth-name">Full name</label><input id="auth-name" name="full_name" autocomplete="name" placeholder="Enter your full name" required /></div>` : "";
-  const accountHelp = isSignUp ? `<p class="auth-consent">${isAllocationInvitation ? "The invitation verifies the email address and links the allocation to this account." : "By creating an account, you confirm that you are authorized to access the linked record."}</p>` : `<button type="button" class="text-action" data-action="auth-mode:forgot">Forgot password?</button>`;
+  const accountHelp = isSignUp ? `<p class="auth-consent">${isAllocationInvitation ? "The invitation verifies the email address and links the allocation to this account." : "By creating an account, you confirm that you are authorized to access the linked record."}</p>` : `<a class="text-action" href="${authModeUrl("forgot")}">Forgot password?</a>`;
   const alternateAction = isSignUp ? "signin" : "signup";
   const alternateLabel = isSignUp ? "Sign in" : "Create an account";
 

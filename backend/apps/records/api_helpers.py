@@ -9,7 +9,6 @@ from datetime import timedelta
 from django.contrib.auth import get_user_model, login
 from django.contrib.auth.decorators import login_required
 from django.conf import settings
-from django.core.cache import cache
 from django.core.exceptions import ValidationError
 from django.core.validators import validate_email
 from django.core.mail import send_mail
@@ -20,6 +19,7 @@ from django.utils.text import slugify
 from django.views.decorators.http import require_GET, require_POST, require_http_methods
 
 from apps.allocations.models import Allocation, AllocationInvitation, PropertyInvitation
+from apps.accounts.models import AuthRateLimit
 from apps.companies.models import Company, CompanyAdminInvitation, CompanyMembership
 from apps.estates.models import Estate
 from apps.master_layouts.models import (
@@ -330,14 +330,22 @@ def _company_master_plan(membership, layout_id):
     ).first()
 
 def _invitation_request_rate_limited(request, action, *, limit, window_seconds):
+    # Keep this in PostgreSQL rather than Django's local-memory cache. Render
+    # runs multiple web workers, so local counters would permit requests to
+    # bypass a throttle by reaching a different worker.
     address = request.META.get("REMOTE_ADDR", "unknown")
-    digest = hashlib.sha256(f"{action}:{address}".encode("utf-8")).hexdigest()
-    cache_key = f"allocation-invitation-rate:{digest}"
-    if cache.add(cache_key, 1, timeout=window_seconds):
-        return False
-    try:
-        attempts = cache.incr(cache_key)
-    except ValueError:
-        cache.add(cache_key, 1, timeout=window_seconds)
-        attempts = 1
-    return attempts > limit
+    digest = hashlib.sha256(f"invitation:{action}:{address}".encode("utf-8")).hexdigest()
+    key = f"invite:{digest}"
+    now = timezone.now()
+    with transaction.atomic():
+        record, _created = AuthRateLimit.objects.select_for_update().get_or_create(
+            key=key,
+            defaults={"attempts": 0, "expires_at": now + timedelta(seconds=window_seconds)},
+        )
+        if record.expires_at <= now:
+            record.attempts = 0
+            record.expires_at = now + timedelta(seconds=window_seconds)
+            record.locked_until = None
+        record.attempts += 1
+        record.save(update_fields=("attempts", "expires_at", "locked_until", "updated_at"))
+    return record.attempts > limit

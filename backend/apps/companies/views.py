@@ -9,7 +9,6 @@ from datetime import timedelta
 from django.contrib.auth import get_user_model, login
 from django.contrib.auth.decorators import login_required
 from django.conf import settings
-from django.core.cache import cache
 from django.core.exceptions import ValidationError
 from django.core.mail import send_mail
 from django.db import IntegrityError, models, transaction
@@ -81,6 +80,13 @@ from apps.records.api_helpers import (
 # Validate an invitation before the browser offers account creation
 @require_GET
 def company_admin_invitation_status(request):
+    if _invitation_request_rate_limited(
+        request, "company-admin-status", limit=20, window_seconds=60
+    ):
+        return JsonResponse(
+            {"detail": "Too many invitation checks. Please wait and try again."},
+            status=429,
+        )
     token = str(request.GET.get("token", "")).strip().rstrip("/")
     invitation = CompanyAdminInvitation.objects.select_related("company").filter(
         token_hash=hashlib.sha256(token.encode()).hexdigest(),
@@ -98,6 +104,13 @@ def company_admin_invitation_status(request):
 
 @require_POST
 def accept_company_admin_invitation(request):
+    if _invitation_request_rate_limited(
+        request, "company-admin-accept", limit=10, window_seconds=3600
+    ):
+        return JsonResponse(
+            {"detail": "Too many invitation attempts. Please wait before trying again."},
+            status=429,
+        )
     payload = _payload(request)
     if payload is None:
         return JsonResponse({"detail": "Send a valid JSON request."}, status=400)
@@ -136,8 +149,27 @@ def accept_company_admin_invitation(request):
             except ValidationError as error:
                 return JsonResponse({"detail": " ".join(error.messages)}, status=400)
             parts = full_name.split(maxsplit=1)
-            user = User.objects.create_user(username=email, email=email, password=password,
-                                            first_name=parts[0], last_name=parts[1] if len(parts) > 1 else "")
+            try:
+                user = User.objects.create_user(
+                    username=email,
+                    email=email,
+                    password=password,
+                    first_name=parts[0],
+                    last_name=parts[1] if len(parts) > 1 else "",
+                )
+            except IntegrityError:
+                return JsonResponse(
+                    {"detail": "An account already exists for this email. Sign in to accept the invitation."},
+                    status=409,
+                )
+
+        email_record = VerifiedEmail.objects.filter(email__iexact=email).first()
+        if email_record and email_record.user_id != user.pk:
+            return JsonResponse(
+                {"detail": "This email address is verified on a different account. Contact support for assistance."},
+                status=409,
+            )
+        VerifiedEmail.objects.get_or_create(email=email, defaults={"user": user})
         membership, _ = CompanyMembership.objects.get_or_create(
             company=invitation.company, user=user, role=CompanyMembership.Role.COMPANY_ADMIN,
             defaults={"is_active": True},

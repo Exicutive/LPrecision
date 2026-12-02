@@ -5,7 +5,6 @@ import smtplib
 from datetime import timedelta
 
 from django.conf import settings
-from django.core.cache import cache
 from django.contrib.auth import (
     authenticate,
     get_user_model,
@@ -20,55 +19,94 @@ from django.core.mail import send_mail
 from django.core.validators import validate_email
 from django.http import JsonResponse
 from django.contrib.auth.decorators import login_required
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.utils import timezone
 from django.views.decorators.csrf import ensure_csrf_cookie
 from django.views.decorators.http import require_GET, require_POST, require_http_methods
 
-from .models import EmailChangeRequest, VerifiedEmail
+from .models import AuthRateLimit, EmailChangeRequest, VerifiedEmail
 
 User = get_user_model()
 
 
-def _login_cache_key(scope, value):
-	"""Avoid putting an email address or IP address directly in cache keys."""
+def _rate_limit_key(action, scope, value):
+	"""Avoid putting email addresses or IP addresses directly in storage keys."""
 	digest = hashlib.sha256(f'{scope}:{value}'.encode('utf-8')).hexdigest()
-	return f'accounts:login:{scope}:{digest}'
+	return f'{action}:{scope}:{digest}'
+
+
+def _client_address(request):
+	# Do not trust X-Forwarded-For here: it is client-controlled unless every
+	# upstream proxy is explicitly trusted and configured by the host.
+	return request.META.get('REMOTE_ADDR', '')
+
+
+def _increment_rate_limit(key, window_seconds):
+	"""Increment a shared counter and return its current count.
+
+	The counter lives in PostgreSQL rather than Django's per-worker local cache,
+	so the limit is enforced consistently by both Render web workers.
+	"""
+	now = timezone.now()
+	with transaction.atomic():
+		record, _created = AuthRateLimit.objects.select_for_update().get_or_create(
+			key=key,
+			defaults={"attempts": 0, "expires_at": now + timedelta(seconds=window_seconds)},
+		)
+		if record.expires_at <= now:
+			record.attempts = 0
+			record.expires_at = now + timedelta(seconds=window_seconds)
+			record.locked_until = None
+		record.attempts += 1
+		record.save(update_fields=("attempts", "expires_at", "locked_until", "updated_at"))
+		return record.attempts
+
+
+def _request_rate_limited(request, action, subject, *, subject_limit, ip_limit, window_seconds):
+	"""Limit an action by its subject and source address for a fixed window."""
+	keys = (
+		(_rate_limit_key(action, 'subject', subject), subject_limit),
+		(_rate_limit_key(action, 'ip', _client_address(request)), ip_limit),
+	)
+	attempts = [_increment_rate_limit(key, window_seconds) for key, _limit in keys]
+	return any(attempts[index] > limit for index, (_key, limit) in enumerate(keys))
+
+
+def _rate_limit_response(detail, retry_after):
+	response = JsonResponse({'detail': detail}, status=429)
+	response['Retry-After'] = str(retry_after)
+	return response
 
 
 def _login_limit_keys(request, email):
-	remote_address = request.META.get('REMOTE_ADDR', '')
+	remote_address = _client_address(request)
 	return (
-		(_login_cache_key('email', email), settings.LOGIN_ATTEMPT_LIMIT),
-		(_login_cache_key('ip', remote_address), settings.LOGIN_IP_ATTEMPT_LIMIT),
+		(_rate_limit_key('login', 'email', email), settings.LOGIN_ATTEMPT_LIMIT),
+		(_rate_limit_key('login', 'ip', remote_address), settings.LOGIN_IP_ATTEMPT_LIMIT),
 	)
 
 
 def _is_login_rate_limited(keys):
-	return any(cache.get(f'{key}:locked') for key, _limit in keys)
+	return AuthRateLimit.objects.filter(
+		key__in=[key for key, _limit in keys], locked_until__gt=timezone.now()
+	).exists()
 
 
 def _record_failed_login(keys):
 	"""Record a failure and lock only after the configured threshold is reached."""
 	locked = False
 	for key, limit in keys:
-		if cache.add(key, 1, timeout=settings.LOGIN_ATTEMPT_WINDOW_SECONDS):
-			attempts = 1
-		else:
-			try:
-				attempts = cache.incr(key)
-			except ValueError:
-				cache.set(key, 1, timeout=settings.LOGIN_ATTEMPT_WINDOW_SECONDS)
-				attempts = 1
+		attempts = _increment_rate_limit(key, settings.LOGIN_ATTEMPT_WINDOW_SECONDS)
 		if attempts >= limit:
-			cache.set(f'{key}:locked', True, timeout=settings.LOGIN_LOCKOUT_SECONDS)
+			AuthRateLimit.objects.filter(key=key).update(
+				locked_until=timezone.now() + timedelta(seconds=settings.LOGIN_LOCKOUT_SECONDS)
+			)
 			locked = True
 	return locked
 
 
 def _clear_email_login_failures(email):
-	cache.delete(_login_cache_key('email', email))
-	cache.delete(f'{_login_cache_key("email", email)}:locked')
+	AuthRateLimit.objects.filter(key=_rate_limit_key('login', 'email', email)).delete()
 
 
 def _read_payload(request):
@@ -118,18 +156,32 @@ def register(request):
 	full_name = str(payload.get('full_name', '')).strip()
 	email = str(payload.get('email', '')).strip().lower()
 	password = payload.get('password', '')
+	if _request_rate_limited(
+		request, 'register', email or 'invalid',
+		subject_limit=settings.REGISTRATION_ATTEMPT_LIMIT,
+		ip_limit=settings.REGISTRATION_IP_ATTEMPT_LIMIT,
+		window_seconds=settings.REGISTRATION_ATTEMPT_WINDOW_SECONDS,
+	):
+		return _rate_limit_response(
+			'Too many account-creation attempts. Please try again later.',
+			settings.REGISTRATION_ATTEMPT_WINDOW_SECONDS,
+		)
 	if not full_name or not email or not isinstance(password, str):
 		return JsonResponse(
 			{'detail': 'Full name, email address, and password are required.'},
 			status=400,
 		)
-	if len(email) > 150 or '@' not in email:
+	if len(email) > 150:
 		return JsonResponse({'detail': 'Enter a valid email address.'}, status=400)
-	if User.objects.filter(email__iexact=email).exists():
-		return JsonResponse(
-			{'detail': 'An account with this email address already exists.'},
-			status=400,
-		)
+	try:
+		validate_email(email)
+	except ValidationError:
+		return JsonResponse({'detail': 'Enter a valid email address.'}, status=400)
+	if len(full_name) > 200:
+		return JsonResponse({'detail': 'Enter a name between 1 and 200 characters.'}, status=400)
+	name_parts = full_name.split(maxsplit=1)
+	if any(len(part) > 150 for part in name_parts):
+		return JsonResponse({'detail': 'Each part of your name must be 150 characters or fewer.'}, status=400)
 
 	candidate = User(username=email, email=email)
 	try:
@@ -137,14 +189,25 @@ def register(request):
 	except ValidationError as error:
 		return JsonResponse({'detail': ' '.join(error.messages)}, status=400)
 
-	name_parts = full_name.split(maxsplit=1)
-	user = User.objects.create_user(
-		username=email,
-		email=email,
-		password=password,
-		first_name=name_parts[0],
-		last_name=name_parts[1] if len(name_parts) > 1 else '',
-	)
+	try:
+		with transaction.atomic():
+			if User.objects.filter(email__iexact=email).exists():
+				return JsonResponse(
+					{'detail': 'An account with this email address already exists.'},
+					status=400,
+				)
+			user = User.objects.create_user(
+				username=email,
+				email=email,
+				password=password,
+				first_name=name_parts[0],
+				last_name=name_parts[1] if len(name_parts) > 1 else '',
+			)
+	except IntegrityError:
+		return JsonResponse(
+			{'detail': 'An account with this email address already exists.'},
+			status=400,
+		)
 	login(request, user)
 	return JsonResponse({'user': _user_data(user)}, status=201)
 
@@ -220,17 +283,36 @@ def password_reset(request):
 		return JsonResponse({'detail': 'Send a valid JSON request.'}, status=400)
 
 	email = str(payload.get('email', '')).strip().lower()
-	if not email or '@' not in email:
+	if not email:
 		return JsonResponse({'detail': 'Enter a valid email address.'}, status=400)
+	try:
+		validate_email(email)
+	except ValidationError:
+		return JsonResponse({'detail': 'Enter a valid email address.'}, status=400)
+	if _request_rate_limited(
+		request, 'password-reset', email,
+		subject_limit=settings.PASSWORD_RESET_ATTEMPT_LIMIT,
+		ip_limit=settings.PASSWORD_RESET_IP_ATTEMPT_LIMIT,
+		window_seconds=settings.PASSWORD_RESET_ATTEMPT_WINDOW_SECONDS,
+	):
+		return _rate_limit_response(
+			'Too many password-reset requests. Please try again later.',
+			settings.PASSWORD_RESET_ATTEMPT_WINDOW_SECONDS,
+		)
 
 	form = PasswordResetForm({'email': email})
 	if form.is_valid():
-		form.save(
-			request=request,
-			use_https=request.is_secure(),
-			email_template_name='accounts/password_reset_email.txt',
-			subject_template_name='accounts/password_reset_subject.txt',
-		)
+		try:
+			form.save(
+				request=request,
+				use_https=request.is_secure(),
+				email_template_name='accounts/password_reset_email.txt',
+				subject_template_name='accounts/password_reset_subject.txt',
+			)
+		except (OSError, smtplib.SMTPException, RuntimeError):
+			# Return the same response for a delivery failure as for a nonexistent
+			# account so this endpoint cannot be used for account enumeration.
+			pass
 	return JsonResponse(
 		{
 			'detail': (
@@ -281,6 +363,16 @@ def request_email_change(request):
 		return JsonResponse({'detail': 'An account with this email address already exists.'}, status=400)
 	if VerifiedEmail.objects.filter(email__iexact=email).exclude(user=request.user).exists():
 		return JsonResponse({'detail': 'This email address is verified on another account.'}, status=400)
+	if _request_rate_limited(
+		request, 'email-change', str(request.user.pk),
+		subject_limit=settings.EMAIL_CHANGE_ATTEMPT_LIMIT,
+		ip_limit=settings.EMAIL_CHANGE_IP_ATTEMPT_LIMIT,
+		window_seconds=settings.EMAIL_CHANGE_ATTEMPT_WINDOW_SECONDS,
+	):
+		return _rate_limit_response(
+			'Too many email-change requests. Please try again later.',
+			settings.EMAIL_CHANGE_ATTEMPT_WINDOW_SECONDS,
+		)
 
 	raw_token = secrets.token_urlsafe(32)
 	with transaction.atomic():
