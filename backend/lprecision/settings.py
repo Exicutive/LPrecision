@@ -12,6 +12,7 @@ https://docs.djangoproject.com/en/6.1/ref/settings/
 
 from pathlib import Path
 import os
+from urllib.parse import urlsplit
 import dj_database_url
 from django.core.exceptions import ImproperlyConfigured
 
@@ -43,7 +44,8 @@ ALLOWED_HOSTS = [
     for host in os.environ.get('DJANGO_ALLOWED_HOSTS', '127.0.0.1,localhost').split(',')
     if host.strip()
 ]
-if render_hostname := os.environ.get('RENDER_EXTERNAL_HOSTNAME'):
+render_hostname = os.environ.get('RENDER_EXTERNAL_HOSTNAME', '').strip()
+if render_hostname:
     ALLOWED_HOSTS.append(render_hostname)
 
 
@@ -85,15 +87,33 @@ def environment_list(name, default=''):
     return [item.strip() for item in os.environ.get(name, default).split(',') if item.strip()]
 
 
+def origin_from_url(value):
+    """Return a safe HTTP(S) origin, excluding any path or query string."""
+    parsed = urlsplit(value.strip())
+    if parsed.scheme not in {'http', 'https'} or not parsed.netloc:
+        return ''
+    return f'{parsed.scheme}://{parsed.netloc}'
+
+
+configured_frontend_url = os.environ.get('TERRALEDGER_FRONTEND_URL', '').strip()
+automatic_csrf_origins = []
+if render_hostname:
+    automatic_csrf_origins.append(f'https://{render_hostname}')
+if frontend_origin := origin_from_url(configured_frontend_url):
+    automatic_csrf_origins.append(frontend_origin)
+
+
 CORS_ALLOWED_ORIGINS = environment_list(
     'TERRALEDGER_CORS_ALLOWED_ORIGINS',
     'http://127.0.0.1:8080,http://localhost:8080' if DEBUG else '',
 )
 CORS_ALLOW_CREDENTIALS = True
-CSRF_TRUSTED_ORIGINS = environment_list(
-    'TERRALEDGER_CSRF_TRUSTED_ORIGINS',
-    'http://127.0.0.1:8080,http://localhost:8080' if DEBUG else '',
-)
+CSRF_TRUSTED_ORIGINS = list(dict.fromkeys(
+    environment_list(
+        'TERRALEDGER_CSRF_TRUSTED_ORIGINS',
+        'http://127.0.0.1:8080,http://localhost:8080' if DEBUG else '',
+    ) + automatic_csrf_origins
+))
 
 # Session and CSRF cookies are never available to JavaScript. The CSRF cookie
 # remains readable by the frontend because it is a double-submit token, not an
