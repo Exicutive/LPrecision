@@ -754,8 +754,13 @@ async function submitAuthentication(form) {
     }
     if (currentEndpoint === "admin") {
       if (!result.user.is_platform_admin && !result.user.company_admin_companies?.length) {
-        await signOut();
-        throw new Error("This account does not have administrator access.");
+        // Keep the session, but never load workspace records. This lets the
+        // access screen identify the signed-in account instead of silently
+        // signing it back out and sending the user through a confusing loop.
+        state.adminAuthorized = false;
+        state.view = "admin";
+        render();
+        return;
       }
       state.adminAuthorized = true;
       await loadAdminRecords();
@@ -1252,8 +1257,7 @@ if (currentEndpoint === "admin") {
       state.user = user;
       state.adminAuthorized = user.is_platform_admin || user.company_admin_companies?.length;
       if (!state.adminAuthorized) {
-        state.view = "auth";
-        state.toast = "Administrator access is required for this workspace.";
+        state.view = "admin";
         render();
         return;
       }

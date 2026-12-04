@@ -14,7 +14,7 @@ function accessRequired() {
   const signedInEmail = state.user?.email
     ? `<p>You are signed in as <strong>${escapeHtml(state.user.email)}</strong>, but this account has not been assigned a Platform Admin or Company Admin role.</p>`
     : "<p>Sign in with an assigned Platform Admin or Company Admin account.</p>";
-  return `<main class="access-page"><section class="access-card"><a class="brand" href="../">${brand()}</a><p class="eyebrow">Administrator workspace</p><h1>Administrator access required</h1>${signedInEmail}<p class="muted">Administrator roles are assigned by the platform, not created from this sign-in screen.</p>${button(state.user ? "Sign out and use another account" : "Go to workspace sign in", "workspace-auth", "primary")}</section></main>`;
+  return `<main class="access-page"><section class="access-card"><a class="brand" href="../">${brand()}</a><p class="eyebrow">Administrator workspace</p><h1>Administrator access required</h1>${signedInEmail}<p class="muted">No workspace records have been shown. A Platform Admin must be an active Platform Administrator or a Django superuser; a Company Admin must accept a Company Admin invitation.</p>${button(state.user ? "Sign out and use another account" : "Go to workspace sign in", "workspace-auth", "primary")}</section></main>`;
 }
 
 function layout(content, title) {
