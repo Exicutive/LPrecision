@@ -1,5 +1,5 @@
 import { currentEndpoint, data, state } from "./js/data.js?v=20261127-auth-navigation";
-import { adminView } from "./js/views/admin.js?v=20261211-platform-role-help";
+import { adminView } from "./js/views/admin.js?v=20261211-workspace-auth-reset";
 import { authView } from "./js/views/auth.js?v=20261202-auth-security";
 import { parcelSvg } from "./js/components.js?v=20261026";
 import {

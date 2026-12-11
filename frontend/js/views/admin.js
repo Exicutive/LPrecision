@@ -1,5 +1,6 @@
 import { data, state } from "../data.js?v=20261106-settings";
 import { brand, button, status, uiIcon } from "../components.js?v=20261026";
+import { authView } from "./auth.js?v=20261202-auth-security";
 
 const platformNavigation = [["overview", "dashboard", "Platform overview"], ["companies", "estate", "Companies"], ["audit", "records", "Audit events"], ["settings", "settings", "Platform settings"]];
 const companyNavigation = [["overview", "dashboard", "Company overview"], ["estates", "estate", "Estates"], ["parcels", "parcel", "Parcels"], ["allocations", "allocation", "Allocations"], ["settings", "settings", "Company settings"]];
@@ -174,6 +175,7 @@ function companySettings() {
 }
 
 export function adminView() {
+  if (!state.user) return authView();
   if (!state.adminAuthorized) return accessRequired();
   if (state.recordsLoading) return layout(empty("Loading dashboard", "Retrieving only the records you are authorized to access."), "Loading");
   const views = state.adminRole === "platform" ? { overview: platformOverview, companies, audit, settings: platformSettings } : { overview: companyOverview, estates, "estate-detail": estateDetail, parcels, allocations, settings: companySettings };
