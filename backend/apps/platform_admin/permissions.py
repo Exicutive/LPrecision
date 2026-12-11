@@ -1,3 +1,4 @@
+from django.conf import settings
 from django.http import JsonResponse
 
 from apps.companies.models import CompanyMembership
@@ -5,10 +6,14 @@ from apps.platform_admin.models import PlatformAdministrator, PlatformAuditEvent
 
 
 def is_platform_admin(user):
-    return bool(user.is_authenticated and (
+    if not user.is_authenticated:
+        return False
+    email = (user.email or "").strip().casefold()
+    return bool(
         user.is_superuser
+        or (email and email in settings.PLATFORM_ADMIN_EMAILS)
         or PlatformAdministrator.objects.filter(user=user, is_active=True).exists()
-    ))
+    )
 
 
 def platform_admin_required(request):

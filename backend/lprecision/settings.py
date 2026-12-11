@@ -48,6 +48,12 @@ render_hostname = os.environ.get('RENDER_EXTERNAL_HOSTNAME', '').strip()
 if render_hostname:
     ALLOWED_HOSTS.append(render_hostname)
 
+PLATFORM_ADMIN_EMAILS = frozenset(
+    email.strip().casefold()
+    for email in os.environ.get('TERRALEDGER_PLATFORM_ADMIN_EMAILS', '').split(',')
+    if email.strip()
+)
+
 
 # Application definition
 

@@ -224,6 +224,25 @@ after pulling these changes. Existing Django staff users are migrated once to
 explicit Platform Admin roles; new Company Admins are created only through
 invitations.
 
+For Render Free, grant Platform Admin access without a shell by adding
+`TERRALEDGER_PLATFORM_ADMIN_EMAILS` in the web service's **Environment**
+settings. Set its value to the exact email address on the existing account,
+then save and redeploy. Multiple addresses can be comma-separated. Access
+remains active while an address is configured; remove it from the setting to
+revoke this configuration-based access.
+
+Where a deployment shell is available, the role can instead be assigned in its
+configured database with:
+
+```powershell
+python backend/manage.py grant_platform_admin --email admin@example.com
+```
+
+The command activates (or creates) the explicit Platform Admin role for that
+email address and fails if the account does not exist. Django `is_staff` alone
+does not grant workspace access. Django superusers retain Platform Admin access
+automatically.
+
 ## Integrations still required
 
 Production email delivery, virus/file-type validation for uploads, approved

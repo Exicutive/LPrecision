@@ -12,9 +12,7 @@ class Estate(models.Model):
         INACTIVE = "inactive", "Inactive"
         ARCHIVED = "archived", "Archived"
 
-    company = models.ForeignKey(
-        Company, on_delete=models.PROTECT, related_name="estates"
-    )
+    company = models.ForeignKey(Company, on_delete=models.PROTECT, related_name="estates")
     public_id = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
     name = models.CharField(max_length=200)
     code = models.SlugField(max_length=40, unique=True)

@@ -11,10 +11,13 @@ const escapeHtml = (value) => String(value ?? "").replace(/[&<>"']/g, (character
 })[character]);
 
 function accessRequired() {
-  const signedInEmail = state.user?.email
-    ? `<p>You are signed in as <strong>${escapeHtml(state.user.email)}</strong>, but this account has not been assigned a Platform Admin or Company Admin role.</p>`
+  const signedInIdentity = state.user
+    ? state.user.email || state.user.full_name || "this account"
+    : "";
+  const accessMessage = state.user
+    ? `<p>You are signed in as <strong>${escapeHtml(signedInIdentity)}</strong>, but this account has not been assigned workspace administrator access.</p>`
     : "<p>Sign in with an assigned Platform Admin or Company Admin account.</p>";
-  return `<main class="access-page"><section class="access-card"><a class="brand" href="../">${brand()}</a><p class="eyebrow">Administrator workspace</p><h1>Administrator access required</h1>${signedInEmail}<p class="muted">No workspace records have been shown. A Platform Admin must be an active Platform Administrator or a Django superuser; a Company Admin must accept a Company Admin invitation.</p>${button(state.user ? "Sign out and use another account" : "Go to workspace sign in", "workspace-auth", "primary")}</section></main>`;
+  return `<main class="access-page"><section class="access-card"><a class="brand" href="../">${brand()}</a><p class="eyebrow">Administrator workspace</p><h1>Administrator access required</h1>${accessMessage}<p class="muted">No workspace records have been shown. A Platform Admin must have an active Platform Administrator role, be a Django superuser, or be listed in the deployment’s <code>TERRALEDGER_PLATFORM_ADMIN_EMAILS</code> setting. A Company Admin must accept a Company Admin invitation. An operator can also grant access with the <code>grant_platform_admin</code> management command.</p>${button(state.user ? "Sign out and use another account" : "Go to workspace sign in", "workspace-auth", "primary")}</section></main>`;
 }
 
 function layout(content, title) {
