@@ -1,6 +1,6 @@
-import { data, state } from "../data.js?v=20261106-settings";
+import { data, state } from "../data.js?v=20261214-auth-flow-diagnostics";
 import { brand, button, status, uiIcon } from "../components.js?v=20261026";
-import { authView } from "./auth.js?v=20261202-auth-security";
+import { authView } from "./auth.js?v=20261214-auth-flow-diagnostics";
 
 const platformNavigation = [["overview", "dashboard", "Platform overview"], ["companies", "estate", "Companies"], ["audit", "records", "Audit events"], ["settings", "settings", "Platform settings"]];
 const companyNavigation = [["overview", "dashboard", "Company overview"], ["estates", "estate", "Estates"], ["parcels", "parcel", "Parcels"], ["allocations", "allocation", "Allocations"], ["settings", "settings", "Company settings"]];
@@ -178,6 +178,12 @@ export function adminView() {
   if (!state.user) return authView();
   if (!state.adminAuthorized) return accessRequired();
   if (state.recordsLoading) return layout(empty("Loading dashboard", "Retrieving only the records you are authorized to access."), "Loading");
+  if (state.workspaceLoadError) {
+    return layout(
+      `<section class="panel"><div class="empty" role="alert"><span class="empty-icon">${uiIcon("records")}</span><h2>You’re signed in, but the workspace could not load.</h2><p>${escapeHtml(state.workspaceLoadError)}</p><p>Check your connection and try loading the workspace again. Your sign-in is still active.</p><div class="form-actions">${button("Retry loading workspace", "retry-workspace-load", "primary")}${button("Sign out", "logout", "secondary")}</div></div></section>`,
+      "Workspace unavailable",
+    );
+  }
   const views = state.adminRole === "platform" ? { overview: platformOverview, companies, audit, settings: platformSettings } : { overview: companyOverview, estates, "estate-detail": estateDetail, parcels, allocations, settings: companySettings };
   return (views[state.adminPage] || views.overview)();
 }

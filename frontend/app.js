@@ -1,6 +1,6 @@
-import { currentEndpoint, data, state } from "./js/data.js?v=20261127-auth-navigation";
-import { adminView } from "./js/views/admin.js?v=20261211-workspace-auth-reset";
-import { authView } from "./js/views/auth.js?v=20261202-auth-security";
+import { currentEndpoint, data, state } from "./js/data.js?v=20261214-auth-flow-diagnostics";
+import { adminView } from "./js/views/admin.js?v=20261214-auth-flow-diagnostics";
+import { authView } from "./js/views/auth.js?v=20261214-auth-flow-diagnostics";
 import { parcelSvg } from "./js/components.js?v=20261026";
 import {
   allocationModal,
@@ -9,8 +9,8 @@ import {
   parcelModal,
   propertyBoundaryCoordinatesModal,
   propertySurveyPlanUploadModal,
-} from "./js/views/modals.js?v=20261106-settings";
-import { invitationView, userView } from "./js/views/property.js?v=20261106-settings";
+} from "./js/views/modals.js?v=20261214-auth-flow-diagnostics";
+import { invitationView, userView } from "./js/views/property.js?v=20261214-auth-flow-diagnostics";
 import { publicView } from "./js/views/public.js?v=20261106-header-footer";
 
 const app = document.querySelector("#app");
@@ -127,7 +127,7 @@ function clearSensitiveClientState() {
     propertyAllocation: null, propertyDetail: null, selectedAllocationId: null,
     propertySurveyAllocationId: null, propertyBoundaryAllocationId: null, boundaryGuidance: null,
     selectedParcel: null, selectedEstateId: null, editingEstate: null, modal: null,
-    adminAuthorized: false, latestCompanyAdminInvitation: null,
+    adminAuthorized: false, workspaceLoadError: "", latestCompanyAdminInvitation: null,
   });
 }
 
@@ -277,6 +277,7 @@ async function loadPropertyDetail(allocationId) {
 
 async function loadAdminRecords(companyId = state.activeCompanyId) {
   state.recordsLoading = true;
+  state.workspaceLoadError = "";
   try {
     if (state.user.is_platform_admin) {
       state.adminRole = "platform";
@@ -315,9 +316,33 @@ async function loadAdminRecords(companyId = state.activeCompanyId) {
     data.settings = settings.settings;
     data.companySettings = settings.company;
     data.notificationPreferences = settings.notification_preferences || {};
+  } catch (error) {
+    state.workspaceLoadError = error.message || "Workspace records could not be loaded.";
+    throw error;
   } finally {
     state.recordsLoading = false;
   }
+}
+
+async function openAdminWorkspace(user) {
+  state.user = user;
+  state.adminAuthorized = Boolean(
+    user.is_platform_admin || user.company_admin_companies?.length,
+  );
+  state.view = "admin";
+  if (!state.adminAuthorized) {
+    render();
+    return;
+  }
+
+  const loading = loadAdminRecords();
+  render();
+  try {
+    await loading;
+  } catch {
+    // Keep the authenticated session and show the workspace loading error.
+  }
+  render();
 }
 
 async function loadEstateDetail(estateId) {
@@ -753,19 +778,7 @@ async function submitAuthentication(form) {
       return;
     }
     if (currentEndpoint === "admin") {
-      if (!result.user.is_platform_admin && !result.user.company_admin_companies?.length) {
-        // Keep the session, but never load workspace records. This lets the
-        // access screen identify the signed-in account instead of silently
-        // signing it back out and sending the user through a confusing loop.
-        state.adminAuthorized = false;
-        state.view = "admin";
-        render();
-        return;
-      }
-      state.adminAuthorized = true;
-      await loadAdminRecords();
-      state.view = "admin";
-      render();
+      await openAdminWorkspace(result.user);
       return;
     }
     await loadRecords();
@@ -1023,6 +1036,12 @@ function handle(action) {
       render();
     });
     return;
+  } else if (action === "retry-workspace-load") {
+    loadAdminRecords()
+      .then(render)
+      .catch(render);
+    render();
+    return;
   } else if (action === "invite-preview") {
     state.view = "invite";
   } else if (action === "user") {
@@ -1253,19 +1272,11 @@ if (currentEndpoint === "admin") {
       });
   }
   accountRequest("me")
-    .then(async ({ user }) => {
-      state.user = user;
-      state.adminAuthorized = user.is_platform_admin || user.company_admin_companies?.length;
-      if (!state.adminAuthorized) {
-        state.view = "admin";
-        render();
-        return;
+    .then(({ user }) => openAdminWorkspace(user))
+    .catch((error) => {
+      if (error.status !== 401) {
+        state.toast = `Could not check your workspace session: ${error.message}`;
       }
-      await loadAdminRecords();
-      state.view = "admin";
-      render();
-    })
-    .catch(() => {
       render();
     });
 }

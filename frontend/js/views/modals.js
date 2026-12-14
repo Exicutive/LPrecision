@@ -1,4 +1,4 @@
-import { data, state } from "../data.js?v=20261106-settings";
+import { data, state } from "../data.js?v=20261214-auth-flow-diagnostics";
 import { button, parcelSvg, uiIcon } from "../components.js?v=20261026";
 
 const escapeHtml = (value) => String(value ?? "").replace(/[&<>"']/g, (character) => ({

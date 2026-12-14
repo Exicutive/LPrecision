@@ -69,5 +69,6 @@ export const state = {
   propertyAllocation: null,
   recordsLoading: false,
   adminAuthorized: false,
+  workspaceLoadError: "",
   toast: "",
 };

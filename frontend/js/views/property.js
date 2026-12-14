@@ -1,4 +1,4 @@
-import { state } from "../data.js?v=20261106-settings";
+import { state } from "../data.js?v=20261214-auth-flow-diagnostics";
 import { brand, button, parcelSvg, status, uiIcon } from "../components.js?v=20261026";
 
 const empty = (title, text) => `<section class="panel"><div class="empty"><span class="empty-icon">${uiIcon("records")}</span><h2>${title}</h2><p>${text}</p></div></section>`;
