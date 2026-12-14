@@ -85,6 +85,11 @@ function cookieValue(name) {
   return cookie ? decodeURIComponent(cookie.split("=").slice(1).join("=")) : "";
 }
 
+function invitationAuthMode() {
+  const requestedMode = new URLSearchParams(window.location.search).get("auth");
+  return ["signin", "signup", "forgot"].includes(requestedMode) ? requestedMode : "signup";
+}
+
 async function getCsrfToken() {
   const response = await fetch(`${accountApi}/csrf/`, { credentials: "include" });
   if (!response.ok) throw new Error("Could not initialize secure account access.");
@@ -1246,7 +1251,7 @@ if (currentEndpoint === "property") {
       if (state.companyAdminInvitationToken) {
         loadCompanyAdminInvitation().then(() => {
           if (!state.invitationError) {
-            state.authMode = "signup";
+            state.authMode = invitationAuthMode();
             state.view = "auth";
           } else {
             state.view = "invite";
@@ -1255,12 +1260,8 @@ if (currentEndpoint === "property") {
         });
       } else if (state.allocationInvitationToken) {
         loadAllocationInvitation().then(() => {
-          // A property invite is most often for a recipient who does not have an
-          // account yet. Take that recipient straight to the account form instead
-          // of leaving the sign-in mode selected by default. Existing recipients
-          // can still choose the Sign in tab on the form.
           if (!state.invitationError) {
-            state.authMode = "signup";
+            state.authMode = invitationAuthMode();
             state.view = "auth";
           } else {
             state.view = "invite";
