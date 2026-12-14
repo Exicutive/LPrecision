@@ -260,12 +260,22 @@ def allocation_invitation_status(request):
         )
     token = str(request.GET.get("token", "")).strip()
     token_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
-    invitation = AllocationInvitation.objects.filter(
-        token_hash=token_hash,
-        status__in=(AllocationInvitation.Status.PENDING, AllocationInvitation.Status.SENT),
+    invitation = AllocationInvitation.objects.select_related("allocation").filter(
+        token_hash=token_hash
     ).first()
     if not invitation:
-        return JsonResponse({"detail": "This invitation is invalid, expired, or already used."}, status=400)
+        return JsonResponse(
+            {"detail": _allocation_invitation_unavailable_message(None)},
+            status=400,
+        )
+    if invitation.status not in (
+        AllocationInvitation.Status.PENDING,
+        AllocationInvitation.Status.SENT,
+    ):
+        return JsonResponse(
+            {"detail": _allocation_invitation_unavailable_message(invitation)},
+            status=400,
+        )
     if invitation.expires_at <= timezone.now():
         invitation.status = AllocationInvitation.Status.EXPIRED
         invitation.save(update_fields=("status",))
@@ -275,11 +285,40 @@ def allocation_invitation_status(request):
             company=invitation.allocation.parcel.estate.company,
             details={"allocation_id": invitation.allocation_id, "invitation_id": str(invitation.pk)},
         )
-        return JsonResponse({"detail": "This invitation has expired. Ask the company to resend it."}, status=400)
+        return JsonResponse(
+            {"detail": _allocation_invitation_unavailable_message(invitation)},
+            status=400,
+        )
+    if invitation.allocation.status == Allocation.Status.REVOKED:
+        return JsonResponse(
+            {"detail": "The allocation was revoked. Contact the company that allocated the property."},
+            status=400,
+        )
     return JsonResponse({
         "email": invitation.recipient_email,
         "expires_at": invitation.expires_at.isoformat(),
     })
+
+
+def _allocation_invitation_unavailable_message(invitation):
+    if invitation is None:
+        return (
+            "This link does not match an invitation on this TerraLedger site. "
+            "Use the complete link from the latest email for this allocation."
+        )
+    if invitation.status == AllocationInvitation.Status.EXPIRED:
+        return "This invitation has expired. Ask the company to resend it."
+    if invitation.status == AllocationInvitation.Status.REVOKED:
+        return (
+            "This invitation was replaced or revoked. Use the link in the latest "
+            "invitation email, or contact the company for a new one."
+        )
+    if invitation.status == AllocationInvitation.Status.ACCEPTED:
+        return "This invitation has already been accepted. Sign in with the invited email address."
+    if invitation.status == AllocationInvitation.Status.FAILED:
+        return "This invitation could not be delivered. Ask the company to resend it."
+    return "This invitation is no longer available. Contact the company that allocated the property."
+
 
 @require_POST
 def accept_allocation_invitation(request):
@@ -300,13 +339,18 @@ def accept_allocation_invitation(request):
     with transaction.atomic():
         invitation = AllocationInvitation.objects.select_for_update().select_related(
             "allocation__parcel__estate__company"
-        ).filter(
-            token_hash=token_hash,
-            status__in=(AllocationInvitation.Status.PENDING, AllocationInvitation.Status.SENT),
-        ).first()
+        ).filter(token_hash=token_hash).first()
         if not invitation:
             return JsonResponse(
-                {"detail": "This invitation is invalid, expired, revoked, or already used."},
+                {"detail": _allocation_invitation_unavailable_message(None)},
+                status=400,
+            )
+        if invitation.status not in (
+            AllocationInvitation.Status.PENDING,
+            AllocationInvitation.Status.SENT,
+        ):
+            return JsonResponse(
+                {"detail": _allocation_invitation_unavailable_message(invitation)},
                 status=400,
             )
         if invitation.expires_at <= timezone.now():
@@ -319,7 +363,7 @@ def accept_allocation_invitation(request):
                 details={"allocation_id": invitation.allocation_id, "invitation_id": str(invitation.pk)},
             )
             return JsonResponse(
-                {"detail": "This invitation has expired. Ask the company to resend it."},
+                {"detail": _allocation_invitation_unavailable_message(invitation)},
                 status=400,
             )
 
@@ -328,7 +372,10 @@ def accept_allocation_invitation(request):
             invitation.status = AllocationInvitation.Status.REVOKED
             invitation.revoked_at = timezone.now()
             invitation.save(update_fields=("status", "revoked_at"))
-            return JsonResponse({"detail": "This allocation invitation is no longer available."}, status=400)
+            return JsonResponse(
+                {"detail": "The allocation was revoked. Contact the company that allocated the property."},
+                status=400,
+            )
         if allocation.allottee_id:
             return JsonResponse(
                 {"detail": "This allocation has already been linked to an account."},

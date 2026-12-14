@@ -5,17 +5,20 @@ estate developments.
 
 ## Run it
 
-The frontend CSS is compiled locally with Tailwind CSS. Run the frontend from
-the `frontend` folder:
+The frontend CSS is compiled locally with Tailwind CSS. From the `frontend`
+folder, install dependencies once and rebuild the stylesheet:
 
 ```powershell
 cd frontend
 npm install
-npm start
+npm run build:css
 ```
 
-Then open http://127.0.0.1:8080 in a modern browser. `npm start` rebuilds the
-stylesheet before serving only the `frontend` folder.
+The Django server serves the frontend and API on the same origin. Start it as
+described below, then open http://127.0.0.1:8000/property/ to test the resident
+portal. Do not use the standalone `npm start` static server for authenticated
+testing: the browser needs the Django API on the same origin for session and
+CSRF-protected requests.
 
 Start the Django account backend in a second terminal:
 

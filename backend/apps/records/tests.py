@@ -527,12 +527,19 @@ class AllocationInvitationWorkflowTests(TestCase):
             "/api/records/allocation-invitations/status/", {"token": "new-token"}
         )
         self.assertEqual(old_status.status_code, 400)
+        self.assertIn("replaced or revoked", old_status.json()["detail"])
         self.assertEqual(new_status.status_code, 200)
 
     def test_new_and_existing_recipients_can_claim_but_email_mismatch_cannot(self):
         self.issue_allocation()
         token = self.invitation_token()
         anonymous = Client()
+        unknown_token = anonymous.get(
+            "/api/records/allocation-invitations/status/",
+            {"token": "not-a-real-invitation-token"},
+        )
+        self.assertEqual(unknown_token.status_code, 400)
+        self.assertIn("does not match", unknown_token.json()["detail"])
         status_response = anonymous.get(
             "/api/records/allocation-invitations/status/", {"token": token}
         )
@@ -550,7 +557,9 @@ class AllocationInvitationWorkflowTests(TestCase):
         self.assertTrue(VerifiedEmail.objects.filter(user=recipient, email=recipient.email).exists())
         self.assertEqual(Allocation.objects.get().status, Allocation.Status.ACTIVE)
         self.assertEqual(anonymous.get("/api/accounts/me/").status_code, 200)
-        self.assertEqual(self.accept_with_password(anonymous, token).status_code, 400)
+        already_accepted = self.accept_with_password(anonymous, token)
+        self.assertEqual(already_accepted.status_code, 400)
+        self.assertIn("already been accepted", already_accepted.json()["detail"])
 
         second_parcel = Parcel.objects.create(estate=self.estate, plot_number="P-102")
         existing = User.objects.create_user(
@@ -597,6 +606,7 @@ class AllocationInvitationWorkflowTests(TestCase):
             "/api/records/allocation-invitations/status/", {"token": expired_token}
         )
         self.assertEqual(expired.status_code, 400)
+        self.assertIn("expired", expired.json()["detail"])
         invitation.refresh_from_db()
         self.assertEqual(invitation.status, AllocationInvitation.Status.EXPIRED)
 
@@ -617,6 +627,7 @@ class AllocationInvitationWorkflowTests(TestCase):
             "/api/records/allocation-invitations/status/", {"token": revoked_token}
         )
         self.assertEqual(rejected.status_code, 400)
+        self.assertIn("replaced or revoked", rejected.json()["detail"])
 
         reassigned = self.issue_allocation(
             email="new-recipient@example.com", parcel=second_parcel, name="New Recipient"
