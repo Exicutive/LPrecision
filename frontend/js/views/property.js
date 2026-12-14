@@ -1,12 +1,24 @@
 import { state } from "../data.js?v=20261214-auth-flow-diagnostics";
 import { brand, button, parcelSvg, status, uiIcon } from "../components.js?v=20261026";
 
-const empty = (title, text) => `<section class="panel"><div class="empty"><span class="empty-icon">${uiIcon("records")}</span><h2>${title}</h2><p>${text}</p></div></section>`;
+const empty = (title, text) => `<section class="panel resident-empty-state"><div class="empty"><span class="empty-icon">${uiIcon("records")}</span><h2>${title}</h2><p>${text}</p></div></section>`;
 const initials = (name) => name.split(/\s+/).filter(Boolean).map((part) => part[0]).slice(0, 2).join("").toUpperCase();
 const escapeHtml = (value) => String(value ?? "").replace(/[&<>"']/g, (character) => ({
   "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
 })[character]);
 const recordsApi = `${window.location.origin}/api/records`;
+const blockName = (value) => String(value ?? "").trim().replace(/^block(?:\s+|$)/i, "").trim();
+const displayBlock = (value) => {
+  const block = blockName(value);
+  return block ? `Block ${block}` : "";
+};
+const plotLabel = (parcel) => [
+  parcel.plot_number ? `Plot ${parcel.plot_number}` : "",
+  displayBlock(parcel.block),
+].filter(Boolean).join(" · ");
+const residentDetail = (label, value) => value === null || value === undefined || value === ""
+  ? ""
+  : `<div><dt>${escapeHtml(label)}</dt><dd>${escapeHtml(value)}</dd></div>`;
 
 export function invitationView() {
   const allocationInvite = Boolean(state.allocationInvitationToken);
@@ -67,7 +79,7 @@ function residentBoundaryPanel(allocation) {
     && parcel.boundary_coordinate_reference_system === "EPSG:4326"
     && Array.isArray(parcel.boundary_coordinates)
     && parcel.boundary_coordinates.length >= 3;
-  return `<section class="panel"><div class="panel-head"><div><p class="eyebrow">Property boundary</p><h2>Boundary visualisation</h2></div></div>${available
+  return `<section class="panel resident-section-card resident-boundary-card"><div class="resident-section-heading"><div><p class="eyebrow">Property boundary</p><h2>Boundary visualisation</h2></div></div>${available
     ? `<div class="resident-boundary-map" style="--resident-map-scale:${state.residentMapScale || 1}">${parcelSvg(false, parcel.boundary_coordinates)}<div class="resident-map-controls"><button type="button" aria-label="Zoom in" data-action="resident-map-zoom-in">+</button><button type="button" aria-label="Zoom out" data-action="resident-map-zoom-out">−</button><button type="button" aria-label="Reset zoom" data-action="resident-map-zoom-reset">Reset</button></div></div><p class="muted">Verified WGS84 boundary${parcel.boundary_verified_at ? ` · recorded ${escapeHtml(dateLabel(parcel.boundary_verified_at))}` : ""}.</p>${allocation.status === "active" ? `<div class="form-actions">${button("Start GPS guidance", `start-boundary-guidance:${allocation.id}`, "primary")}</div>` : ""}`
     : `<p class="boundary-unavailable">Boundary visualisation is not yet available for this property.</p>`}<p class="muted">GPS readings are approximate and are not survey-grade measurements or legal proof of a boundary.</p></section>`;
 }
@@ -89,27 +101,59 @@ function residentPropertyDetail(allocation) {
   const location = [parcel.estate.local_government_area, parcel.estate.state].filter(Boolean).join(", ");
   const features = Array.isArray(parcel.features) ? parcel.features.filter(Boolean).join(", ") : parcel.features;
   const plans = allocation.survey_plans || [];
+  const plotSize = parcel.area_sqm === null || parcel.area_sqm === undefined ? "" : `${parcel.area_sqm} m²`;
   const switcher = state.propertyAllocations.length > 1
     ? `<label class="resident-property-switch">Switch property<select id="resident-property-switch">${state.propertyAllocations.map((item) => `<option value="${item.id}" ${item.id === allocation.id ? "selected" : ""}>${escapeHtml(item.parcel.estate.name)} · ${escapeHtml(item.parcel.plot_number)}</option>`).join("")}</select></label>`
     : "";
-  return `<section class="panel"><div class="panel-head"><div><p class="eyebrow">Your allocated property</p><h2>Plot ${escapeHtml(parcel.plot_number)}${parcel.block ? ` · Block ${escapeHtml(parcel.block)}` : ""}</h2></div>${status(allocation.status)}</div>${switcher}<div class="detail-list">${optionalDetail("Estate", parcel.estate.name)}${optionalDetail("Company", parcel.estate.company_name)}${optionalDetail("Location", location)}${optionalDetail("Plot number", parcel.plot_number)}${optionalDetail("Block", parcel.block)}${optionalDetail("Property type", parcel.property_type)}${optionalDetail("Plot size", parcel.area_sqm !== null ? `${parcel.area_sqm} m²` : "")}${optionalDetail("Perimeter", parcel.perimeter_m ? `${parcel.perimeter_m} m` : "")}${optionalDetail("Features", features)}${optionalDetail("Plot details", parcel.plot_details)}${optionalDetail("Property notes", parcel.special_requests)}${optionalDetail("Survey plan number", parcel.survey_reference)}${optionalDetail("Allocation date", dateLabel(allocation.allocated_at))}${optionalDetail("Allocation reference", allocation.reference)}</div><p class="muted">Official plot and allocation details are read-only. An allocation record does not independently establish legal title.</p></section>${residentBoundaryPanel(allocation)}<section class="panel"><div class="panel-head"><div><p class="eyebrow">Property documents</p><h2>Survey plans</h2></div>${allocation.status === "active" ? button("Upload survey plan", `upload-property-survey:${allocation.id}`, "primary") : ""}</div>${plans.length ? `<div class="survey-plan-list">${plans.map((plan) => residentSurveyPlanCard(plan)).join("")}</div>` : `<p class="muted">No survey plan document is available for this property yet.</p>`}<p class="muted">Submitted coordinates are not used for visualisation or GPS guidance until a company administrator verifies and records them.</p></section>`;
+  const title = plotLabel(parcel) || "Property";
+  return `<section class="resident-detail-view">
+    <header class="resident-page-heading">
+      <div><p class="eyebrow">Property details</p><h1>${escapeHtml(parcel.estate.name)}</h1><p>${escapeHtml(title)} · Read-only property and allocation information.</p></div>
+      <div class="resident-detail-actions">${button("All properties", "user-page:properties", "secondary")}${switcher}</div>
+    </header>
+    <div class="resident-detail-grid">
+      <section class="panel resident-section-card resident-property-info">
+        <div class="resident-section-heading"><div><p class="eyebrow">Allocated property</p><h2>Official property information</h2></div>${status(allocation.status)}</div>
+        <dl class="resident-detail-list">${residentDetail("Estate", parcel.estate.name)}${residentDetail("Company", parcel.estate.company_name)}${residentDetail("Location", location)}${residentDetail("Plot number", parcel.plot_number)}${residentDetail("Block", blockName(parcel.block))}${residentDetail("Property type", parcel.property_type)}${residentDetail("Plot size", plotSize)}${residentDetail("Perimeter", parcel.perimeter_m ? `${parcel.perimeter_m} m` : "")}${residentDetail("Features", features)}${residentDetail("Plot details", parcel.plot_details)}${residentDetail("Property notes", parcel.special_requests)}${residentDetail("Survey plan number", parcel.survey_reference)}${residentDetail("Allocation date", dateLabel(allocation.allocated_at))}${residentDetail("Allocation reference", allocation.reference)}</dl>
+        <p class="resident-legal-note">Official plot and allocation details are read-only. An allocation record does not independently establish legal title.</p>
+      </section>
+      <div class="resident-detail-aside">
+        ${residentBoundaryPanel(allocation)}
+        <section class="panel resident-section-card resident-documents-card">
+          <div class="resident-section-heading"><div><p class="eyebrow">Property documents</p><h2>Survey plans</h2></div>${allocation.status === "active" ? button("Upload survey plan", `upload-property-survey:${allocation.id}`, "secondary small") : ""}</div>
+          ${plans.length ? `<div class="survey-plan-list">${plans.map((plan) => residentSurveyPlanCard(plan)).join("")}</div>` : `<p class="muted">No survey plan document is available for this property yet.</p>`}
+          <p class="resident-legal-note">Submitted coordinates are not used for visualisation or GPS guidance until a company administrator verifies and records them.</p>
+        </section>
+      </div>
+    </div>
+  </section>`;
 }
 
 function residentPropertyList(allocations) {
-  if (!allocations.length) return empty("No properties linked yet", "Properties allocated to this email will appear here after you accept their secure invitation.");
+  if (!allocations.length) return `<section class="resident-overview">${empty("No properties linked yet", "Properties allocated to this email will appear here after you accept their secure invitation.")}</section>`;
   const cards = allocations.map((allocation) => {
     const parcel = allocation.parcel;
-    return `<article class="panel property-card"><div class="panel-head"><div><p class="eyebrow">${escapeHtml(parcel.estate.company_name)}</p><h2>${escapeHtml(parcel.estate.name)}</h2></div>${status(allocation.status)}</div><p class="resident-plot-number">Plot ${escapeHtml(parcel.plot_number)}${parcel.block ? ` · Block ${escapeHtml(parcel.block)}` : ""}</p><div class="detail-list">${optionalDetail("Property type", parcel.property_type)}${optionalDetail("Plot size", parcel.area_sqm !== null ? `${parcel.area_sqm} m²` : "")}${optionalDetail("Allocation date", dateLabel(allocation.allocated_at))}</div><div class="form-actions">${button("View property", `property-detail:${allocation.id}`, "primary")}</div></article>`;
+    const facts = [
+      ["Property type", parcel.property_type],
+      ["Plot size", parcel.area_sqm === null || parcel.area_sqm === undefined ? "" : `${parcel.area_sqm} m²`],
+      ["Allocation date", dateLabel(allocation.allocated_at)],
+    ].filter(([, value]) => value !== null && value !== undefined && value !== "");
+    return `<article class="panel resident-property-card">
+      <div class="resident-property-card-head"><div><p class="eyebrow">${escapeHtml(parcel.estate.company_name)}</p><h2>${escapeHtml(parcel.estate.name)}</h2></div>${status(allocation.status)}</div>
+      <div class="resident-property-plot"><span>Allocated property</span><strong>${escapeHtml(plotLabel(parcel) || "Property")}</strong></div>
+      ${facts.length ? `<dl class="resident-property-facts">${facts.map(([label, value]) => `<div><dt>${escapeHtml(label)}</dt><dd>${escapeHtml(value)}</dd></div>`).join("")}</dl>` : ""}
+      <div class="resident-property-card-footer">${allocation.reference ? `<span>Reference · ${escapeHtml(allocation.reference)}</span>` : "<span></span>"}${button("View property", `property-detail:${allocation.id}`, "primary")}</div>
+    </article>`;
   }).join("");
-  return `<section><div class="page-head"><div><p class="eyebrow">Resident portal</p><h1>Welcome, ${escapeHtml(state.user?.full_name || "Resident")}</h1><p>Your properties and allocation records, securely linked to your account.</p></div></div><div class="cards">${cards}</div></section>`;
+  return `<section class="resident-overview"><header class="resident-page-heading"><div><p class="eyebrow">Resident portal</p><h1>Welcome, ${escapeHtml(state.user?.full_name || "Resident")}</h1><p>Your properties and allocation records, securely linked to your account.</p></div><span class="resident-property-count">${allocations.length} ${allocations.length === 1 ? "property" : "properties"}</span></header><div class="resident-properties-grid">${cards}</div></section>`;
 }
 
 function residentDocumentsPage(allocations) {
   const documents = allocations.flatMap((allocation) => (allocation.survey_plans || [])
     .filter((plan) => plan.download_path)
     .map((plan) => ({ allocation, plan })));
-  if (!documents.length) return empty("No property documents yet", "Documents associated with your allocations will appear here when they are available.");
-  return `<section><div class="page-head"><div><p class="eyebrow">Your records</p><h1>Property documents</h1><p>Only documents linked to your own allocations are shown.</p></div></div><div class="cards">${documents.map(({ allocation, plan }) => `<article class="panel"><div class="panel-head"><div><p class="eyebrow">${escapeHtml(allocation.parcel.estate.name)}</p><h2>${escapeHtml(plan.survey_plan_number || plan.name || "Survey plan")}</h2></div></div><p class="muted">Plot ${escapeHtml(allocation.parcel.plot_number)}${plan.uploaded_at ? ` · Added ${escapeHtml(dateLabel(plan.uploaded_at))}` : ""}</p>${residentSurveyPlanCard(plan, true)}</article>`).join("")}</div><p class="muted">Other document types will be listed here once they are stored against an allocation.</p></section>`;
+  if (!documents.length) return `<section class="resident-documents-view"><header class="resident-page-heading"><div><p class="eyebrow">Your records</p><h1>Property documents</h1><p>Documents linked to your own allocations.</p></div></header>${empty("No property documents yet", "Documents associated with your allocations will appear here when they are available.")}</section>`;
+  return `<section class="resident-documents-view"><header class="resident-page-heading"><div><p class="eyebrow">Your records</p><h1>Property documents</h1><p>Only documents linked to your own allocations are shown.</p></div><span class="resident-property-count">${documents.length} ${documents.length === 1 ? "document" : "documents"}</span></header><div class="resident-documents-grid">${documents.map(({ allocation, plan }) => `<article class="panel resident-document-card"><div class="resident-section-heading"><div><p class="eyebrow">${escapeHtml(allocation.parcel.estate.name)}</p><h2>${escapeHtml(plan.survey_plan_number || plan.name || "Survey plan")}</h2></div></div><p class="muted">${escapeHtml(plotLabel(allocation.parcel))}${plan.uploaded_at ? ` · Added ${escapeHtml(dateLabel(plan.uploaded_at))}` : ""}</p>${residentSurveyPlanCard(plan, true)}</article>`).join("")}</div><p class="resident-legal-note">Other document types will appear here when they are stored against an allocation.</p></section>`;
 }
 
 function residentNotificationsPage(allocations) {
@@ -127,13 +171,20 @@ function residentNotificationsPage(allocations) {
     }
     return items;
   }).sort((left, right) => new Date(right.date) - new Date(left.date));
-  if (!notifications.length) return empty("No updates yet", "Allocation and document activity for your properties will appear here.");
-  return `<section><div class="page-head"><div><p class="eyebrow">Property activity</p><h1>Notifications</h1><p>Updates are based on recorded allocation and document events.</p></div></div><div class="cards">${notifications.map((item) => `<article class="panel notification-card"><p class="eyebrow">${escapeHtml(dateLabel(item.date))}</p><h2>${escapeHtml(item.title)}</h2><p>${escapeHtml(item.detail)}</p></article>`).join("")}</div></section>`;
+  if (!notifications.length) return `<section class="resident-notifications-view"><header class="resident-page-heading"><div><p class="eyebrow">Property activity</p><h1>Notifications</h1><p>Updates based on recorded allocation and document events.</p></div></header>${empty("No updates yet", "Allocation and document activity for your properties will appear here.")}</section>`;
+  return `<section class="resident-notifications-view"><header class="resident-page-heading"><div><p class="eyebrow">Property activity</p><h1>Notifications</h1><p>Updates are based on recorded allocation and document events.</p></div><span class="resident-property-count">${notifications.length} ${notifications.length === 1 ? "update" : "updates"}</span></header><div class="resident-activity-list">${notifications.map((item) => `<article class="panel resident-activity-item"><span class="resident-activity-icon">${uiIcon("records")}</span><div><p class="eyebrow">${escapeHtml(dateLabel(item.date))}</p><h2>${escapeHtml(item.title)}</h2><p>${escapeHtml(item.detail)}</p></div></article>`).join("")}</div></section>`;
 }
 
 function residentAccountPage() {
   const preferences = state.residentNotificationPreferences || {};
-  return `<section class="resident-account"><div class="page-head"><div><p class="eyebrow">Account</p><h1>Your profile</h1><p>Manage your personal details and security. Property records remain read-only.</p></div></div><section class="panel"><div class="panel-head"><div><p class="eyebrow">Personal information</p><h2>Profile</h2></div></div><form id="account-profile-form" class="workflow-form"><label>Full name<input name="full_name" value="${escapeHtml(state.user.full_name || "")}" maxlength="200" required /></label><label>Email address<input value="${escapeHtml(state.user.email)}" disabled /><small class="muted">Changing your email requires verification.</small></label><p class="form-error" hidden role="alert"></p><div class="form-actions"><button class="button primary" type="submit">Save profile</button></div></form></section><section class="panel"><div class="panel-head"><div><p class="eyebrow">Security</p><h2>Change password</h2></div></div><form id="password-change-form" class="workflow-form"><label>Current password<input name="current_password" type="password" autocomplete="current-password" required /></label><div class="form-grid"><label>New password<input name="new_password" type="password" autocomplete="new-password" required /></label><label>Confirm new password<input name="confirm_password" type="password" autocomplete="new-password" required /></label></div><p class="form-error" hidden role="alert"></p><div class="form-actions"><button class="button primary" type="submit">Update password</button></div></form></section><section class="panel"><div class="panel-head"><div><p class="eyebrow">Preferences</p><h2>Notifications</h2></div></div><form id="resident-notification-settings-form" class="workflow-form"><label class="resident-preference"><input type="checkbox" name="email_enabled" ${preferences.email_enabled ? "checked" : ""} /> Email notifications</label><label class="resident-preference"><input type="checkbox" name="allocation_updates" ${preferences.allocation_updates !== false ? "checked" : ""} /> Allocation updates</label><label class="resident-preference"><input type="checkbox" name="document_updates" ${preferences.document_updates !== false ? "checked" : ""} /> Property document updates</label><label class="resident-preference"><input type="checkbox" name="property_updates" ${preferences.property_updates !== false ? "checked" : ""} /> Property record updates</label><label class="resident-preference"><input type="checkbox" name="estate_announcements" ${preferences.estate_announcements !== false ? "checked" : ""} /> Estate announcements</label><p class="muted">Preferences are saved to your account. Email delivery for resident updates is not currently enabled.</p><p class="form-error" hidden role="alert"></p><div class="form-actions"><button class="button primary" type="submit">Save preferences</button></div></form></section></section>`;
+  return `<section class="resident-account">
+    <header class="resident-page-heading"><div><p class="eyebrow">Account</p><h1>Your profile</h1><p>Manage your personal details and security. Property records remain read-only.</p></div></header>
+    <div class="resident-account-grid">
+      <section class="panel resident-section-card"><div class="resident-section-heading"><div><p class="eyebrow">Personal information</p><h2>Profile</h2></div></div><form id="account-profile-form" class="workflow-form"><label>Full name<input name="full_name" value="${escapeHtml(state.user.full_name || "")}" maxlength="200" required /></label><label>Email address<input value="${escapeHtml(state.user.email)}" disabled /><small class="muted">Changing your email requires verification.</small></label><p class="form-error" hidden role="alert"></p><div class="form-actions"><button class="button primary" type="submit">Save profile</button></div></form></section>
+      <section class="panel resident-section-card"><div class="resident-section-heading"><div><p class="eyebrow">Security</p><h2>Change password</h2></div></div><form id="password-change-form" class="workflow-form"><label>Current password<input name="current_password" type="password" autocomplete="current-password" required /></label><div class="form-grid"><label>New password<input name="new_password" type="password" autocomplete="new-password" required /></label><label>Confirm new password<input name="confirm_password" type="password" autocomplete="new-password" required /></label></div><p class="form-error" hidden role="alert"></p><div class="form-actions"><button class="button primary" type="submit">Update password</button></div></form></section>
+      <section class="panel resident-section-card resident-preferences-card"><div class="resident-section-heading"><div><p class="eyebrow">Preferences</p><h2>Notifications</h2></div></div><form id="resident-notification-settings-form" class="workflow-form"><label class="resident-preference"><input type="checkbox" name="email_enabled" ${preferences.email_enabled ? "checked" : ""} /> Email notifications</label><label class="resident-preference"><input type="checkbox" name="allocation_updates" ${preferences.allocation_updates !== false ? "checked" : ""} /> Allocation updates</label><label class="resident-preference"><input type="checkbox" name="document_updates" ${preferences.document_updates !== false ? "checked" : ""} /> Property document updates</label><label class="resident-preference"><input type="checkbox" name="property_updates" ${preferences.property_updates !== false ? "checked" : ""} /> Property record updates</label><label class="resident-preference"><input type="checkbox" name="estate_announcements" ${preferences.estate_announcements !== false ? "checked" : ""} /> Estate announcements</label><p class="muted">Preferences are saved to your account. Email delivery for resident updates is not currently enabled.</p><p class="form-error" hidden role="alert"></p><div class="form-actions"><button class="button primary" type="submit">Save preferences</button></div></form></section>
+    </div>
+  </section>`;
 }
 
 function residentContent(allocation) {
@@ -159,5 +210,5 @@ export function userView() {
       : state.userPage === "documents" ? "Documents"
         : state.userPage === "settings" ? "Account"
           : "My Properties";
-  return `<div class="app-shell property-shell"><aside class="sidebar"><a class="brand" href="#user">${brand()}</a><p class="sidebar-label">Resident portal</p><nav class="side-nav" aria-label="Resident portal navigation">${nav.map(([key, icon, label]) => `<button aria-label="${label}" class="${state.userPage === key || (key === "properties" && state.userPage === "allocation") ? "active" : ""}" data-action="user-page:${key}"><span class="nav-icon">${uiIcon(icon)}</span><span>${label}</span></button>`).join("")}</nav></aside><section class="main-area"><header class="app-header"><div class="breadcrumb">Resident Portal / <strong>${heading}</strong></div><div class="header-tools"><span class="workspace-status">${uiIcon("shield")} Property access</span><div class="profile"><div class="profile-avatar">${initials(name)}</div><span>${escapeHtml(name)}</span></div>${button("Sign out", "logout", "secondary")}</div></header><main class="page property-page">${residentContent(allocation)}</main></section></div>`;
+  return `<div class="app-shell property-shell"><aside class="sidebar resident-sidebar"><a class="brand" href="#user">${brand()}</a><p class="sidebar-label">Resident portal</p><nav class="side-nav" aria-label="Resident portal navigation">${nav.map(([key, icon, label]) => `<button aria-label="${label}" class="${state.userPage === key || (key === "properties" && state.userPage === "allocation") ? "active" : ""}" data-action="user-page:${key}"><span class="nav-icon">${uiIcon(icon)}</span><span>${label}</span></button>`).join("")}</nav></aside><section class="main-area resident-main-area"><header class="app-header resident-app-header"><div class="breadcrumb resident-breadcrumb">Resident Portal <span>/</span> <strong>${heading}</strong></div><div class="header-tools resident-header-tools"><span class="workspace-status">${uiIcon("shield")} Property access</span><div class="profile"><div class="profile-avatar">${initials(name)}</div><span>${escapeHtml(name)}</span></div>${button("Sign out", "logout", "secondary")}</div></header><main class="page property-page resident-page">${residentContent(allocation)}</main></section></div>`;
 }
