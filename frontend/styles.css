@@ -1400,6 +1400,130 @@
     }
   }
 
+  @layer components {
+    .resident-plot-number {
+      margin: 8px 0 12px;
+      color: #155e4b;
+      font-size: 24px;
+      font-weight: 750;
+    }
+
+    .resident-property-switch {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      margin: 0 0 16px;
+      color: var(--muted);
+      font-size: 12px;
+      font-weight: 700;
+    }
+
+    .resident-property-switch select {
+      min-width: 220px;
+      min-height: 40px;
+      padding: 8px 12px;
+      border: 1px solid var(--line);
+      border-radius: 9px;
+      background: #fff;
+      color: var(--ink);
+    }
+
+    .resident-boundary-map {
+      position: relative;
+      min-height: 290px;
+      overflow: hidden;
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      background-color: #f3f8f5;
+      background-image: linear-gradient(rgba(25, 87, 67, 0.06) 1px, transparent 1px), linear-gradient(90deg, rgba(25, 87, 67, 0.06) 1px, transparent 1px);
+      background-size: 24px 24px;
+    }
+
+    .resident-boundary-map .boundary-svg {
+      position: relative;
+      inset: auto;
+      display: block;
+      width: 100%;
+      height: 290px;
+      transform: scale(var(--resident-map-scale, 1));
+      transform-origin: center;
+      transition: transform 160ms ease;
+    }
+
+    .resident-map-controls {
+      position: absolute;
+      z-index: 2;
+      top: 10px;
+      right: 10px;
+      display: flex;
+      gap: 5px;
+      padding: 4px;
+      border: 1px solid #d5e4dc;
+      border-radius: 9px;
+      background: rgba(255, 255, 255, 0.94);
+    }
+
+    .resident-map-controls button {
+      min-width: 34px;
+      min-height: 32px;
+      border: 0;
+      border-radius: 6px;
+      background: transparent;
+      color: #155e4b;
+      font-weight: 750;
+      cursor: pointer;
+    }
+
+    .resident-map-controls button:hover {
+      background: #edf6f1;
+    }
+
+    .boundary-unavailable {
+      margin: 0;
+      padding: 20px;
+      border: 1px solid #dcebe3;
+      border-radius: 10px;
+      background: #f5faf7;
+      color: #34584b;
+      font-weight: 700;
+    }
+
+    .resident-account {
+      display: grid;
+      gap: 16px;
+    }
+
+    .resident-preference {
+      display: flex !important;
+      grid-template-columns: auto 1fr !important;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .resident-preference input {
+      min-width: 18px !important;
+      min-height: 18px !important;
+      accent-color: var(--tl-primary);
+    }
+
+    .notification-card h2 {
+      margin: 0 0 8px;
+      font-size: 17px;
+    }
+
+    @media (max-width: 600px) {
+      .resident-property-switch {
+        align-items: stretch;
+        flex-direction: column;
+      }
+
+      .resident-property-switch select {
+        width: 100%;
+        min-width: 0;
+      }
+    }
+  }
+
   @media (max-width: 760px) {
     .public-header > div {
       padding: 0 18px;
@@ -1872,6 +1996,8 @@
   .table-link:hover .table-title { color:var(--tl-primary); }
   .table-actions { display:flex; flex-wrap:wrap; gap:6px; }
   .workflow-form textarea { min-height:78px; padding:11px 13px; font:inherit; resize:vertical; }
+  .estate-image-selection:not([hidden]) { display:flex; align-items:center; justify-content:space-between; gap:12px; }
+  .estate-image-selection .form-note { min-width:0; overflow-wrap:anywhere; }
   .workflow-form textarea:focus,.search-field input:focus,.filter-field select:focus { border-color:var(--tl-primary); box-shadow:0 0 0 4px rgba(12,128,106,.11); }
   .form-note { margin:0; color:#65786e; font-size:12px; overflow-wrap:anywhere; }
   .record-tabs { display:flex; gap:4px; margin:-3px -3px 20px; padding-bottom:12px; border-bottom:1px solid #e5ebe7; overflow:auto; }
@@ -2937,6 +3063,101 @@
 
     .workflow-modal .form-grid {
       grid-template-columns: minmax(0, 1fr);
+    }
+  }
+}
+
+@layer components {
+  .terrain-card {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    inset: 18px 14px 12px 24px;
+    min-width: 0;
+  }
+
+  .terrain-head,
+  .terrain-footer,
+  .terrain-badges {
+    flex: 0 0 auto;
+    min-width: 0;
+  }
+
+  .terrain-card .boundary-svg {
+    flex: 1 1 0;
+    position: relative;
+    inset: auto;
+    height: 265px;
+    min-height: 120px;
+    max-height: 265px;
+  }
+
+  .terrain-footer > div {
+    min-width: 0;
+  }
+
+  .terrain-footer strong {
+    overflow-wrap: anywhere;
+  }
+
+  .terrain-badges {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .terrain-chip {
+    position: static;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    max-width: 100%;
+    padding: 8px 11px;
+    font-size: 11px;
+    line-height: 1.25;
+    text-align: center;
+  }
+
+  @media (max-width: 800px) {
+    .hero-terrain {
+      height: 380px;
+    }
+
+    .terrain-card {
+      inset: 10px 8px;
+      padding: 14px;
+    }
+
+    .terrain-card .boundary-svg {
+      min-height: 100px;
+    }
+  }
+
+  @media (max-width: 480px) {
+    .hero-terrain {
+      height: 360px;
+    }
+  }
+
+  @media (max-width: 380px) {
+    .hero-terrain {
+      height: 340px;
+    }
+
+    .terrain-card {
+      inset: 8px 4px;
+      padding: 12px;
+    }
+
+    .terrain-badges {
+      justify-content: flex-start;
+    }
+
+    .terrain-chip {
+      padding: 7px 9px;
+      font-size: 10px;
     }
   }
 }

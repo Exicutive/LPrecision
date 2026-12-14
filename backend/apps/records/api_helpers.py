@@ -30,6 +30,7 @@ from apps.master_layouts.models import (
 from apps.parcels.models import Parcel
 from apps.platform_admin.models import PlatformAuditEvent, PlatformSetting
 from apps.survey_plans.models import SurveyPlan
+from apps.survey_plans.services import SurveyPlanUploadError, validate_boundary_coordinates
 from apps.allocations.services import (
     create_allocation_invitation,
     schedule_allocation_invitation_delivery,
@@ -183,11 +184,36 @@ def _parcel_data(parcel):
         "survey_reference": parcel.survey_reference,
         "boundary_coordinates": parcel.boundary_coordinates,
         "boundary_coordinate_reference_system": parcel.boundary_coordinate_reference_system,
+        "boundary_verification_status": parcel.boundary_verification_status,
+        "boundary_verification_notes": parcel.boundary_verification_notes,
+        "boundary_verified_at": parcel.boundary_verified_at.isoformat() if parcel.boundary_verified_at else None,
         "perimeter_m": str(parcel.perimeter_m) if parcel.perimeter_m is not None else None,
         "source_master_plan_id": str(parcel.source_master_plan_id) if parcel.source_master_plan_id else None,
         "extraction_status": parcel.extraction_status,
         "updated_at": parcel.updated_at.isoformat(),
     }
+
+
+def _resident_parcel_data(parcel):
+    data = _parcel_data(parcel)
+    coordinates = []
+    if parcel.boundary_verification_status == "verified":
+        try:
+            coordinates = validate_boundary_coordinates(
+                parcel.boundary_coordinates,
+                parcel.boundary_coordinate_reference_system,
+            )
+        except SurveyPlanUploadError:
+            coordinates = []
+    data["boundary_coordinates"] = coordinates
+    data["original_boundary_coordinates"] = coordinates
+    data.pop("boundary_verification_notes", None)
+    data["boundary_verified"] = bool(coordinates)
+    if not coordinates:
+        data["boundary_verification_status"] = "unverified"
+        data["boundary_verified_at"] = None
+    return data
+
 
 def _master_plan_data(plan):
     candidates = plan.parcel_candidates
@@ -247,6 +273,9 @@ def _survey_plan_data(plan):
         "original_filename": plan.original_filename,
         "file_size": plan.file_size,
         "has_document": bool(plan.document),
+        "verification_status": plan.verification_status,
+        "verification_notes": plan.verification_notes,
+        "verified_at": plan.verified_at.isoformat() if plan.verified_at else None,
         "uploaded_by": plan.uploaded_by.get_full_name() or plan.uploaded_by.username,
         "uploaded_at": plan.uploaded_at.isoformat(),
         "download_path": None,
@@ -279,12 +308,13 @@ def _allocation_data(allocation, *, include_delivery_error=False, recipient_view
                 if plan.document and allocation.status == Allocation.Status.ACTIVE else None
             )
         survey_plans.append(survey_plan)
+    parcel = _resident_parcel_data(allocation.parcel) if recipient_view else _parcel_data(allocation.parcel)
     return {
         "id": allocation.pk,
         "reference": allocation.reference,
         "status": allocation.status,
         "allocated_at": allocation.allocated_at.isoformat(),
-        "parcel": _parcel_data(allocation.parcel),
+        "parcel": parcel,
         "recipient_name": allocation.recipient_name,
         "recipient_email": allocation.recipient_email,
         "allottee": ({
@@ -298,6 +328,7 @@ def _allocation_data(allocation, *, include_delivery_error=False, recipient_view
             "status": invitation.status,
             "expires_at": invitation.expires_at.isoformat(),
             "sent_at": invitation.sent_at.isoformat() if invitation.sent_at else None,
+            "accepted_at": invitation.accepted_at.isoformat() if invitation.accepted_at else None,
             "failure_reason": (invitation.failure_reason or None) if include_delivery_error else None,
         } if invitation else None),
     }

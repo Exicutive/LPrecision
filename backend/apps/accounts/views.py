@@ -25,6 +25,7 @@ from django.views.decorators.csrf import ensure_csrf_cookie
 from django.views.decorators.http import require_GET, require_POST, require_http_methods
 
 from .models import AuthRateLimit, EmailChangeRequest, VerifiedEmail
+from .models import ResidentNotificationPreference
 
 User = get_user_model()
 
@@ -340,6 +341,33 @@ def update_profile(request):
 	request.user.last_name = name_parts[1] if len(name_parts) > 1 else ''
 	request.user.save(update_fields=('first_name', 'last_name'))
 	return JsonResponse({'user': _user_data(request.user)})
+
+
+@require_http_methods(['GET', 'PATCH'])
+@login_required
+def resident_notification_preferences(request):
+	preference, _created = ResidentNotificationPreference.objects.get_or_create(user=request.user)
+	fields = (
+		'email_enabled',
+		'allocation_updates',
+		'document_updates',
+		'property_updates',
+		'estate_announcements',
+	)
+	if request.method == 'PATCH':
+		payload = _read_payload(request)
+		if payload is None:
+			return JsonResponse({'detail': 'Send a valid JSON request.'}, status=400)
+		if not payload or set(payload) - set(fields):
+			return JsonResponse({'detail': 'Provide one or more supported notification preferences.'}, status=400)
+		if any(not isinstance(value, bool) for value in payload.values()):
+			return JsonResponse({'detail': 'Notification preferences must be true or false.'}, status=400)
+		for field, value in payload.items():
+			setattr(preference, field, value)
+		preference.save(update_fields=(*payload.keys(), 'updated_at'))
+	return JsonResponse({
+		'preferences': {field: getattr(preference, field) for field in fields},
+	})
 
 
 @require_POST

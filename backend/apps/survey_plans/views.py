@@ -45,9 +45,7 @@ from apps.master_layouts.services import (
 )
 from apps.survey_plans.services import (
     SurveyPlanUploadError,
-    WGS84_COORDINATE_REFERENCE_SYSTEM,
     create_survey_plan,
-    validate_boundary_coordinates,
 )
 from apps.accounts.models import VerifiedEmail
 
@@ -56,14 +54,12 @@ User = get_user_model()
 
 
 from apps.records.api_helpers import (
-    _payload,
     _company_ids_for_user,
     _company_data,
     _estate_data,
     _estate_code,
     _estate_values,
     _company_estate,
-    _parcel_data,
     _master_plan_data,
     _layout_job_data,
     _survey_plan_data,
@@ -95,47 +91,6 @@ def recipient_survey_plan_detail(request, allocation_id, survey_plan_id):
         if plan.document else None
     )
     return JsonResponse({"survey_plan": data})
-
-
-# Save a WGS84 boumdary supplied directly by the active property holder
-@require_POST
-@login_required
-def recipient_boundary_update(request, allocation_id):
-    allocation = Allocation.objects.select_related("parcel__estate__company").filter(
-        pk=allocation_id,
-        allottee=request.user,
-        status=Allocation.Status.ACTIVE,
-    ).first()
-    if not allocation:
-        return JsonResponse({"detail": "You can only update the boundary for an active property linked to your account."}, status=404)
-    payload = _payload(request)
-    if payload is None:
-        return JsonResponse({"detail": "Send a valid JSON request."}, status=400)
-    try:
-        coordinates = validate_boundary_coordinates(
-            payload.get("boundary_coordinates"),
-            payload.get("coordinate_reference_system"),
-        )
-    except SurveyPlanUploadError as error:
-        return JsonResponse({"detail": str(error)}, status=400)
-    allocation.parcel.boundary_coordinates = coordinates
-    allocation.parcel.boundary_coordinate_reference_system = WGS84_COORDINATE_REFERENCE_SYSTEM
-    allocation.parcel.perimeter_m = None
-    allocation.parcel.save(update_fields=(
-        "boundary_coordinates", "boundary_coordinate_reference_system", "perimeter_m", "updated_at",
-    ))
-    log_event(
-        actor=request.user,
-        action="parcel.boundary_submitted_by_recipient",
-        company=allocation.parcel.estate.company,
-        details={
-            "parcel_id": allocation.parcel_id,
-            "allocation_id": allocation.pk,
-            "coordinate_reference_system": WGS84_COORDINATE_REFERENCE_SYSTEM,
-            "vertex_count": len(coordinates),
-        },
-    )
-    return JsonResponse({"parcel": _parcel_data(allocation.parcel)})
 
 
 # Allow only the linked property holder to save a plan for their property
@@ -175,9 +130,13 @@ def recipient_survey_plan_upload(request, allocation_id):
         if plan.submitted_boundary_coordinates:
             log_event(
                 actor=request.user,
-                action="parcel.boundary_updated_by_recipient",
+                action="survey_plan.boundary_coordinates_submitted",
                 company=allocation.parcel.estate.company,
-                details={"parcel_id": allocation.parcel_id, "survey_plan_id": str(plan.pk)},
+                details={
+                    "parcel_id": allocation.parcel_id,
+                    "survey_plan_id": str(plan.pk),
+                    "published_as_property_boundary": False,
+                },
             )
     data = _survey_plan_data(plan)
     data["download_path"] = f"my-property/{allocation.pk}/survey-plans/{plan.pk}/download"

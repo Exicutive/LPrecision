@@ -58,3 +58,17 @@ class AuthRateLimit(models.Model):
             models.Index(fields=("expires_at",), name="auth_rate_expiry_idx"),
             models.Index(fields=("locked_until",), name="auth_rate_lock_idx"),
         ]
+
+
+class ResidentNotificationPreference(models.Model):
+    user = models.OneToOneField(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="resident_notification_preferences",
+    )
+    email_enabled = models.BooleanField(default=False)
+    allocation_updates = models.BooleanField(default=True)
+    document_updates = models.BooleanField(default=True)
+    property_updates = models.BooleanField(default=True)
+    estate_announcements = models.BooleanField(default=True)
+    updated_at = models.DateTimeField(auto_now=True)

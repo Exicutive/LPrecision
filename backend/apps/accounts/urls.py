@@ -9,6 +9,7 @@ urlpatterns = [
     path('login/', views.sign_in, name='login'),
     path('me/', views.current_user, name='current-user'),
     path('profile/', views.update_profile, name='update-profile'),
+    path('notification-preferences/', views.resident_notification_preferences, name='resident-notification-preferences'),
     path('email-change/', views.request_email_change, name='request-email-change'),
     path('email-change/confirm/', views.confirm_email_change, name='confirm-email-change'),
     path('password-change/', views.change_password, name='change-password'),

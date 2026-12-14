@@ -44,6 +44,11 @@ from apps.platform_admin.permissions import (
     log_event,
     platform_admin_required,
 )
+from apps.survey_plans.services import (
+    SurveyPlanUploadError,
+    WGS84_COORDINATE_REFERENCE_SYSTEM,
+    validate_boundary_coordinates,
+)
 from apps.master_layouts.services import (
     LayoutUploadError, MasterLayoutProcessingService, MasterLayoutUploadService, ParcelGenerationService,
 )
@@ -71,6 +76,7 @@ from apps.records.api_helpers import (
     _estate_values,
     _company_estate,
     _parcel_data,
+    _resident_parcel_data,
     _master_plan_data,
     _layout_job_data,
     _survey_plan_data,
@@ -98,6 +104,7 @@ def parcels(request):
             allocations__allottee=request.user,
             allocations__status=Allocation.Status.ACTIVE,
         )
+        return JsonResponse({"parcels": [_resident_parcel_data(parcel) for parcel in queryset]})
     return JsonResponse({"parcels": [_parcel_data(parcel) for parcel in queryset]})
 
 @require_http_methods(["GET", "POST"])
@@ -153,3 +160,58 @@ def company_parcels(request, company_id):
     )
     log_event(actor=request.user, action="parcel.created", company=membership.company, details={"parcel_id": parcel.pk})
     return JsonResponse({"parcel": _parcel_data(parcel)}, status=201)
+
+
+@require_POST
+@login_required
+def company_parcel_boundary(request, company_id, parcel_id):
+    membership = company_admin_required(request, company_id)
+    if not membership:
+        return JsonResponse({"detail": "Company administrator access is required for this company."}, status=403)
+    parcel = Parcel.objects.select_related("estate__company").filter(
+        pk=parcel_id,
+        estate__company=membership.company,
+    ).first()
+    if not parcel:
+        return JsonResponse({"detail": "Parcel not found in this company."}, status=404)
+    payload = _payload(request)
+    if payload is None:
+        return JsonResponse({"detail": "Send a valid JSON request."}, status=400)
+    if payload.get("confirm_verified") is not True:
+        return JsonResponse({"detail": "Confirm that the coordinates have been checked against the property's survey record."}, status=400)
+    notes = payload.get("verification_notes")
+    if not isinstance(notes, str) or not notes.strip() or len(notes.strip()) > 2000:
+        return JsonResponse({"detail": "Provide verification notes of up to 2,000 characters."}, status=400)
+    try:
+        coordinates = validate_boundary_coordinates(
+            payload.get("boundary_coordinates"),
+            payload.get("coordinate_reference_system"),
+        )
+    except SurveyPlanUploadError as error:
+        return JsonResponse({"detail": str(error)}, status=400)
+    if not coordinates:
+        return JsonResponse({"detail": "A verified boundary must contain a valid polygon."}, status=400)
+    parcel.boundary_coordinates = coordinates
+    parcel.boundary_coordinate_reference_system = WGS84_COORDINATE_REFERENCE_SYSTEM
+    parcel.boundary_verification_status = "verified"
+    parcel.boundary_verification_notes = notes.strip()
+    parcel.boundary_verified_by = request.user
+    parcel.boundary_verified_at = timezone.now()
+    parcel.perimeter_m = None
+    parcel.save(update_fields=(
+        "boundary_coordinates",
+        "boundary_coordinate_reference_system",
+        "boundary_verification_status",
+        "boundary_verification_notes",
+        "boundary_verified_by",
+        "boundary_verified_at",
+        "perimeter_m",
+        "updated_at",
+    ))
+    log_event(
+        actor=request.user,
+        action="parcel.boundary_verified",
+        company=membership.company,
+        details={"parcel_id": parcel.pk, "vertex_count": len(coordinates)},
+    )
+    return JsonResponse({"parcel": _parcel_data(parcel)})

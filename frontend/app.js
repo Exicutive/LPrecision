@@ -1,17 +1,15 @@
 import { currentEndpoint, data, state } from "./js/data.js?v=20261214-auth-flow-diagnostics";
 import { adminView } from "./js/views/admin.js?v=20261214-auth-flow-diagnostics";
 import { authView } from "./js/views/auth.js?v=20261214-auth-flow-diagnostics";
-import { parcelSvg } from "./js/components.js?v=20261026";
 import {
   allocationModal,
   boundaryGuidanceModal,
   parcelCreationModal,
   parcelModal,
-  propertyBoundaryCoordinatesModal,
   propertySurveyPlanUploadModal,
 } from "./js/views/modals.js?v=20261214-auth-flow-diagnostics";
-import { invitationView, userView } from "./js/views/property.js?v=20261214-auth-flow-diagnostics";
-import { publicView } from "./js/views/public.js?v=20261106-header-footer";
+import { invitationView, userView } from "./js/views/property.js?v=20261214-company-invitation-session-fix";
+import { publicView } from "./js/views/public.js?v=20261214-hero-card-fit";
 
 const app = document.querySelector("#app");
 const apiBase = `${window.location.origin}/api`;
@@ -58,6 +56,7 @@ function describeGuidance(position, polygon) {
   const nearest = boundaryDistance([position.longitude, position.latitude], polygon);
   return {
     inside,
+    near: nearest.distance <= Math.max(5, position.accuracy),
     direction: nearest.direction,
     distance: nearest.distance,
     distanceText: `${Math.max(1, Math.round(nearest.distance))} metres`,
@@ -124,10 +123,12 @@ function clearSensitiveClientState() {
   });
   Object.assign(state, {
     user: null, adminRole: null, activeCompanyId: null, propertyAllocations: [],
+    residentNotificationPreferences: {}, residentMapScale: 1,
     propertyAllocation: null, propertyDetail: null, selectedAllocationId: null,
     propertySurveyAllocationId: null, propertyBoundaryAllocationId: null, boundaryGuidance: null,
     selectedParcel: null, selectedEstateId: null, editingEstate: null, modal: null,
     adminAuthorized: false, workspaceLoadError: "", latestCompanyAdminInvitation: null,
+    invitationActionError: "", invitationActionLoading: false,
   });
 }
 
@@ -141,7 +142,7 @@ async function signOut({ invitationMode } = {}) {
   render();
 }
 
-async function signOutForAllocationAccount() {
+async function signOutForInvitation() {
   state.invitationActionError = "";
   state.invitationActionLoading = true;
   render();
@@ -181,17 +182,20 @@ async function recordsRequest(path, { method = "GET", payload, formData } = {}) 
 async function loadRecords() {
   state.recordsLoading = true;
   try {
-    const [estates, parcels, allocations, property] = await Promise.all([
+    const requests = [
       recordsRequest("estates"),
       recordsRequest("parcels"),
       recordsRequest("allocations"),
       recordsRequest("my-property"),
-    ]);
+    ];
+    if (currentEndpoint === "property") requests.push(accountRequest("notification-preferences"));
+    const [estates, parcels, allocations, property, preferences] = await Promise.all(requests);
     data.estates = estates.estates;
     data.parcels = parcels.parcels;
     data.allocations = allocations.allocations;
     state.propertyAllocations = property.allocations || (property.allocation ? [property.allocation] : []);
     state.propertyAllocation = property.allocation;
+    if (preferences) state.residentNotificationPreferences = preferences.preferences;
   } finally {
     state.recordsLoading = false;
   }
@@ -236,9 +240,22 @@ async function completeCompanyAdminInvitation(payload) {
   state.companyAdminInvitation = result.company;
   state.companyAdminInvitationToken = null;
   state.invitationAccepted = true;
+  state.invitationActionError = "";
+  state.invitationActionLoading = false;
   window.history.replaceState({}, "", window.location.pathname);
   state.view = "invite";
   render();
+}
+
+function acceptCompanyAdminInvitationForSignedInUser() {
+  state.invitationActionError = "";
+  state.invitationActionLoading = true;
+  render();
+  completeCompanyAdminInvitation({}).catch((error) => {
+    state.invitationActionError = error.message || "Could not accept this invitation. Please try again.";
+    state.invitationActionLoading = false;
+    render();
+  });
 }
 
 async function completeAllocationInvitation(payload = {}) {
@@ -487,7 +504,9 @@ async function uploadPropertySurveyPlan(form) {
     ) || null;
     state.modal = null;
     state.propertySurveyAllocationId = null;
-    state.toast = result.duplicate ? "This survey plan is already saved for this property." : "Survey plan and boundary saved.";
+    state.toast = result.duplicate
+      ? "This survey plan is already saved for this property."
+      : "Survey plan saved. Submitted coordinates are not published as property boundaries.";
     render();
   } catch (error) {
     errorMessage.textContent = error.message;
@@ -498,41 +517,16 @@ async function uploadPropertySurveyPlan(form) {
   }
 }
 
-async function savePropertyBoundaryCoordinates(form) {
-  const errorMessage = form.querySelector(".form-error");
-  const submitButton = form.querySelector('[type="submit"]');
-  errorMessage.hidden = true;
-  submitButton.disabled = true;
-  try {
-    const allocationId = state.propertyBoundaryAllocationId;
-    const values = Object.fromEntries(new FormData(form));
-    const result = await recordsRequest(`my-property/${allocationId}/boundary`, {
-      method: "POST",
-      payload: values,
-    });
-    await loadRecords();
-    state.propertyDetail = state.propertyAllocations.find(
-      (allocation) => allocation.id === Number(allocationId),
-    ) || null;
-    state.modal = null;
-    state.propertyBoundaryAllocationId = null;
-    state.toast = `Recorded boundary saved with ${result.parcel.boundary_coordinates.length} vertices.`;
-    render();
-  } catch (error) {
-    errorMessage.textContent = error.message;
-    errorMessage.hidden = false;
-  } finally {
-    if (submitButton.isConnected) submitButton.disabled = false;
-  }
-}
-
 function beginBoundaryGuidance() {
   const guidance = state.boundaryGuidance;
   const allocation = state.propertyAllocations.find(
     (item) => item.id === Number(guidance?.allocationId),
   );
-  if (!allocation || allocation.parcel.boundary_coordinate_reference_system !== "EPSG:4326") {
-    state.boundaryGuidance = { ...guidance, error: "This property needs a WGS84 recorded boundary before guidance can start." };
+  if (!allocation || allocation.parcel.boundary_verified !== true
+    || allocation.parcel.boundary_coordinate_reference_system !== "EPSG:4326"
+    || !Array.isArray(allocation.parcel.boundary_coordinates)
+    || allocation.parcel.boundary_coordinates.length < 3) {
+    state.boundaryGuidance = { ...guidance, error: "This property needs a verified WGS84 boundary before guidance can start." };
     render();
     return;
   }
@@ -661,11 +655,8 @@ async function saveNotificationPreferences(form) {
   const errorMessage = form.querySelector(".form-error");
   const submitButton = form.querySelector('[type="submit"]');
   const values = new FormData(form);
-  const preferenceKeys = [
-    "property_allocation",
-  ];
   const notificationPreferences = Object.fromEntries(
-    preferenceKeys.map((key) => [key, values.get(key) === "on"]),
+    ["property_allocation"].map((key) => [key, values.get(key) === "on"]),
   );
   errorMessage.hidden = true;
   submitButton.disabled = true;
@@ -676,6 +667,32 @@ async function saveNotificationPreferences(form) {
     );
     data.notificationPreferences = notificationPreferences;
     data.settings = result.settings;
+    state.toast = "Notification preferences saved.";
+    render();
+  } catch (error) {
+    errorMessage.textContent = error.message;
+    errorMessage.hidden = false;
+  } finally {
+    if (submitButton.isConnected) submitButton.disabled = false;
+  }
+}
+
+async function saveResidentNotificationPreferences(form) {
+  const errorMessage = form.querySelector(".form-error");
+  const submitButton = form.querySelector('[type="submit"]');
+  const values = new FormData(form);
+  const preferences = Object.fromEntries(
+    ["email_enabled", "allocation_updates", "document_updates", "property_updates", "estate_announcements"]
+      .map((key) => [key, values.get(key) === "on"]),
+  );
+  errorMessage.hidden = true;
+  submitButton.disabled = true;
+  try {
+    const result = await accountRequest("notification-preferences", {
+      method: "PATCH",
+      payload: preferences,
+    });
+    state.residentNotificationPreferences = result.preferences;
     state.toast = "Notification preferences saved.";
     render();
   } catch (error) {
@@ -908,7 +925,6 @@ function render() {
   if (state.modal === "parcel-creation") markup += parcelCreationModal();
   if (state.modal === "parcel") markup += parcelModal();
   if (state.modal === "property-survey-upload") markup += propertySurveyPlanUploadModal();
-  if (state.modal === "property-boundary-coordinates") markup += propertyBoundaryCoordinatesModal();
   if (state.modal === "boundary-guidance") markup += boundaryGuidanceModal();
   if (state.toast) markup += `<div class="toast">${state.toast}</div>`;
   app.innerHTML = markup;
@@ -939,6 +955,17 @@ function bind() {
   if (invitationForm) invitationForm.addEventListener("submit", (event) => { event.preventDefault(); submitCompanyAdminInvitation(invitationForm); });
   const estateForm = app.querySelector("#estate-form");
   if (estateForm) estateForm.addEventListener("submit", (event) => { event.preventDefault(); submitEstate(estateForm); });
+  const estateImageInput = app.querySelector("#estate-image");
+  if (estateImageInput) {
+    estateImageInput.addEventListener("change", () => {
+      const file = estateImageInput.files?.[0];
+      const selection = app.querySelector("#estate-image-selection");
+      const fileName = app.querySelector("#estate-image-name");
+      if (!selection || !fileName) return;
+      fileName.textContent = file?.name || "";
+      selection.hidden = !file;
+    });
+  }
   const allocationForm = app.querySelector("#allocation-form");
   if (allocationForm) allocationForm.addEventListener("submit", (event) => { event.preventDefault(); submitAllocation(allocationForm); });
   const parcelCreationForm = app.querySelector("#parcel-creation-form");
@@ -947,32 +974,6 @@ function bind() {
   if (propertySurveyPlanUploadForm) propertySurveyPlanUploadForm.addEventListener("submit", (event) => {
     event.preventDefault();
     uploadPropertySurveyPlan(propertySurveyPlanUploadForm);
-  });
-  const propertyBoundaryCoordinatesForm = app.querySelector("#property-boundary-coordinates-form");
-  if (propertyBoundaryCoordinatesForm) propertyBoundaryCoordinatesForm.addEventListener("submit", (event) => {
-    event.preventDefault();
-    savePropertyBoundaryCoordinates(propertyBoundaryCoordinatesForm);
-  });
-  const boundaryCoordinates = app.querySelector("#submitted-boundary-coordinates");
-  if (boundaryCoordinates) boundaryCoordinates.addEventListener("input", () => {
-    const preview = app.querySelector("#submitted-boundary-preview");
-    if (!preview) return;
-    try {
-      const coordinates = JSON.parse(boundaryCoordinates.value || "[]");
-      preview.innerHTML = parcelSvg(false, coordinates);
-    } catch {
-      preview.innerHTML = "<p class=\"muted\" style=\"padding:20px\">Enter valid JSON coordinate pairs to preview the boundary.</p>";
-    }
-  });
-  const directBoundaryCoordinates = app.querySelector("#direct-boundary-coordinates");
-  if (directBoundaryCoordinates) directBoundaryCoordinates.addEventListener("input", () => {
-    const preview = app.querySelector("#direct-boundary-preview");
-    if (!preview) return;
-    try {
-      preview.innerHTML = parcelSvg(false, JSON.parse(directBoundaryCoordinates.value || "[]"));
-    } catch {
-      preview.innerHTML = "<p class=\"muted\" style=\"padding:20px\">Enter valid JSON coordinate pairs to preview the boundary.</p>";
-    }
   });
   const companyInfoForm = app.querySelector("#company-info-form");
   if (companyInfoForm) companyInfoForm.addEventListener("submit", (event) => {
@@ -993,6 +994,15 @@ function bind() {
   if (notificationSettingsForm) notificationSettingsForm.addEventListener("submit", (event) => {
     event.preventDefault();
     saveNotificationPreferences(notificationSettingsForm);
+  });
+  const residentNotificationSettingsForm = app.querySelector("#resident-notification-settings-form");
+  if (residentNotificationSettingsForm) residentNotificationSettingsForm.addEventListener("submit", (event) => {
+    event.preventDefault();
+    saveResidentNotificationPreferences(residentNotificationSettingsForm);
+  });
+  const residentPropertySwitch = app.querySelector("#resident-property-switch");
+  if (residentPropertySwitch) residentPropertySwitch.addEventListener("change", () => {
+    loadPropertyDetail(residentPropertySwitch.value);
   });
   const estateSearch = app.querySelector("#estate-search");
   if (estateSearch) estateSearch.addEventListener("input", () => { state.estateSearch = estateSearch.value; render(); });
@@ -1056,9 +1066,6 @@ function handle(action) {
   } else if (action.startsWith("upload-property-survey:")) {
     state.propertySurveyAllocationId = Number(action.split(":")[1]);
     state.modal = "property-survey-upload";
-  } else if (action.startsWith("edit-boundary-coordinates:")) {
-    state.propertyBoundaryAllocationId = Number(action.split(":")[1]);
-    state.modal = "property-boundary-coordinates";
   } else if (action.startsWith("start-boundary-guidance:")) {
     state.boundaryGuidance = {
       allocationId: Number(action.split(":")[1]), active: false, audio: false, error: "", position: null, result: null,
@@ -1072,6 +1079,12 @@ function handle(action) {
     return;
   } else if (action === "toggle-boundary-audio") {
     state.boundaryGuidance = { ...state.boundaryGuidance, audio: !state.boundaryGuidance?.audio };
+  } else if (action === "resident-map-zoom-in") {
+    state.residentMapScale = Math.min(2.4, (state.residentMapScale || 1) + 0.2);
+  } else if (action === "resident-map-zoom-out") {
+    state.residentMapScale = Math.max(0.8, (state.residentMapScale || 1) - 0.2);
+  } else if (action === "resident-map-zoom-reset") {
+    state.residentMapScale = 1;
   } else if (action.startsWith("resend-allocation:")) {
     resendAllocationInvitation(action.split(":")[1]);
     return;
@@ -1087,14 +1100,23 @@ function handle(action) {
       render();
     });
     return;
+  } else if (action === "accept-company-admin-invitation") {
+    acceptCompanyAdminInvitationForSignedInUser();
+    return;
   } else if (action === "allocation-signout") {
-    signOutForAllocationAccount();
+    signOutForInvitation();
+    return;
+  } else if (action === "company-admin-signout") {
+    signOutForInvitation();
     return;
   } else if (action === "register-company") {
     state.modal = "register-company";
   } else if (action === "create-estate") {
     state.editingEstate = null;
     state.modal = "estate-form";
+  } else if (action === "clear-estate-image") {
+    const imageInput = app.querySelector("#estate-image");
+    if (imageInput) imageInput.value = "";
   } else if (action.startsWith("view-estate:")) {
     loadEstateDetail(action.split(":")[1]);
     return;

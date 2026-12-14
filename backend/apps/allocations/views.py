@@ -83,13 +83,20 @@ from apps.records.api_helpers import (
 @login_required
 def allocations(request):
     queryset = Allocation.objects.select_related("parcel__estate", "allottee")
-    if not is_platform_admin(request.user):
+    platform_admin = is_platform_admin(request.user)
+    company_admin = CompanyMembership.objects.filter(user=request.user, is_active=True).exists()
+    if not platform_admin:
         company_ids = _company_ids_for_user(request.user)
-        if CompanyMembership.objects.filter(user=request.user, is_active=True).exists():
+        if company_admin:
             queryset = queryset.filter(parcel__estate__company_id__in=company_ids)
         else:
             queryset = queryset.filter(allottee=request.user)
-    return JsonResponse({"allocations": [_allocation_data(item) for item in queryset]})
+    return JsonResponse({
+        "allocations": [
+            _allocation_data(item, recipient_view=not platform_admin and not company_admin)
+            for item in queryset
+        ]
+    })
 
 @require_GET
 @login_required

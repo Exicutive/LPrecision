@@ -38,6 +38,8 @@ export const state = {
   propertyAllocations: [],
   propertyDetail: null,
   selectedAllocationId: null,
+  residentNotificationPreferences: {},
+  residentMapScale: 1,
   propertyTab: "overview",
   authMode: ["signin", "signup", "forgot"].includes(requestedAuthMode)
     ? requestedAuthMode

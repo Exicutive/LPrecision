@@ -240,13 +240,6 @@ def create_survey_plan(*, company, allocation_id, uploaded_file, metadata, user,
             plan.full_clean(exclude=("document",))
             plan.document = uploaded_file
             plan.save()
-            if submitted_boundary_coordinates:
-                allocation.parcel.boundary_coordinates = submitted_boundary_coordinates
-                allocation.parcel.boundary_coordinate_reference_system = WGS84_COORDINATE_REFERENCE_SYSTEM
-                allocation.parcel.perimeter_m = None
-                allocation.parcel.save(update_fields=(
-                    "boundary_coordinates", "boundary_coordinate_reference_system", "perimeter_m", "updated_at",
-                ))
             return plan, True
     except IntegrityError as error:
         if plan and plan.document:

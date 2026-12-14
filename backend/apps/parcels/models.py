@@ -1,5 +1,6 @@
 from django.core.validators import MinValueValidator
 from django.db import models
+from django.conf import settings
 import uuid
 
 from apps.estates.models import Estate
@@ -34,6 +35,20 @@ class Parcel(models.Model):
     survey_reference = models.CharField(max_length=100, blank=True)
     boundary_coordinates = models.JSONField(default=list, blank=True)
     boundary_coordinate_reference_system = models.CharField(max_length=50, blank=True)
+    boundary_verification_status = models.CharField(
+        max_length=16,
+        choices=(("unverified", "Unverified"), ("verified", "Verified")),
+        default="unverified",
+    )
+    boundary_verification_notes = models.TextField(blank=True)
+    boundary_verified_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="verified_parcel_boundaries",
+    )
+    boundary_verified_at = models.DateTimeField(null=True, blank=True)
     original_boundary_coordinates = models.JSONField(default=list, blank=True)
     perimeter_m = models.DecimalField(max_digits=14, decimal_places=3, null=True, blank=True)
     source_master_plan = models.ForeignKey(

@@ -254,8 +254,13 @@ class AccountApiTests(TestCase):
 			('/api/accounts/profile/', 'patch'),
 			('/api/accounts/email-change/', 'post'),
 			('/api/accounts/password-change/', 'post'),
+			('/api/accounts/notification-preferences/', 'get'),
 		):
-			response = getattr(unauthenticated, method)(path, data='{}', content_type='application/json')
+			request = getattr(unauthenticated, method)
+			if method == 'get':
+				response = request(path)
+			else:
+				response = request(path, data='{}', content_type='application/json')
 			self.assertEqual(response.status_code, 302)
 
 	def test_password_change_checks_current_password_and_keeps_session(self):
@@ -284,3 +289,43 @@ class AccountApiTests(TestCase):
 		self.assertTrue(self.client.get('/api/accounts/me/').wsgi_request.user.is_authenticated)
 		user.refresh_from_db()
 		self.assertTrue(user.check_password('Another-strong-password-53!'))
+
+	def test_resident_notification_preferences_are_validated_and_user_scoped(self):
+		user = get_user_model().objects.create_user(
+			username='resident@example.com',
+			email='resident@example.com',
+			password='A-strong-password-42!',
+		)
+		self.client.force_login(user)
+		initial = self.client.get('/api/accounts/notification-preferences/')
+		self.assertEqual(initial.status_code, 200)
+		self.assertTrue(initial.json()['preferences']['allocation_updates'])
+
+		updated = self.client.patch(
+			'/api/accounts/notification-preferences/',
+			data=json.dumps({
+				'email_enabled': True,
+				'allocation_updates': False,
+			}),
+			content_type='application/json',
+			**self.headers,
+		)
+		self.assertEqual(updated.status_code, 200)
+		self.assertTrue(updated.json()['preferences']['email_enabled'])
+		self.assertFalse(updated.json()['preferences']['allocation_updates'])
+
+		invalid = self.client.patch(
+			'/api/accounts/notification-preferences/',
+			data=json.dumps({'document_updates': 'yes'}),
+			content_type='application/json',
+			**self.headers,
+		)
+		self.assertEqual(invalid.status_code, 400)
+		self.assertTrue(
+			get_user_model().objects.get(pk=user.pk)
+			.resident_notification_preferences.document_updates
+		)
+
+	def test_resident_notification_preferences_require_authentication(self):
+		response = Client().get('/api/accounts/notification-preferences/')
+		self.assertEqual(response.status_code, 302)

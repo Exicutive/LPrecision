@@ -41,61 +41,123 @@ export function invitationView() {
   }
   const companyName = state.companyAdminInvitation?.company?.name || "this company";
   const invitedEmail = state.companyAdminInvitation?.email || "the invited email address";
-  return `<main class="invite-page"><section class="invite-card"><div class="invite-banner"><a class="brand" href="#home">${brand()}</a><p>${companyAdminInvite ? "Company administration access is issued only through a verified Platform Admin invitation." : "Property access is issued through a verified administrator invitation."}</p></div><div class="invite-body"><p class="eyebrow">${companyAdminInvite ? "Company Admin invitation" : "Property invitation"}</p><h1>${companyAdminInvite ? `You’re invited to manage ${companyName}.` : "Invitation required"}</h1><p class="muted">${companyAdminInvite ? `This invitation is for ${invitedEmail}. Sign in to that TerraLedger account, or create it now. Your Company Admin membership is granted only when you accept this invitation.` : "Open the secure invitation sent by your estate administrator to connect a property record."}</p><div class="form-actions">${companyAdminInvite ? `${button("I have an account", "invitation-auth:signin", "secondary")}${button("Create my account", "invitation-auth:signup", "primary")}` : button("Sign in", "auth", "primary")}</div></div></section></main>`;
+  const matchesEmail = state.user
+    && state.user.email?.toLowerCase() === state.companyAdminInvitation?.email?.toLowerCase();
+  const companyAdminActions = state.user
+    ? matchesEmail
+      ? `${state.invitationActionError ? `<p class="auth-error" role="alert">${escapeHtml(state.invitationActionError)}</p>` : ""}${state.invitationActionLoading ? `<button class="button primary" type="button" disabled>Accepting invitation…</button>` : button("Accept company invitation", "accept-company-admin-invitation", "primary")}`
+      : `<p class="auth-error" role="alert">You’re signed in as ${escapeHtml(state.user.email)}. This invitation is for ${escapeHtml(invitedEmail)}. Sign out before creating or signing in to the invited account.</p>${state.invitationActionError ? `<p class="auth-error" role="alert">${escapeHtml(state.invitationActionError)}</p>` : ""}${state.invitationActionLoading ? `<button class="button primary" type="button" disabled>Signing out securely…</button>` : button("Sign out and continue", "company-admin-signout", "primary")}`
+    : `${button("I have an account", "invitation-auth:signin", "secondary")}${button("Create my account", "invitation-auth:signup", "primary")}`;
+  return `<main class="invite-page"><section class="invite-card"><div class="invite-banner"><a class="brand" href="#home">${brand()}</a><p>${companyAdminInvite ? "Company administration access is issued only through a verified Platform Admin invitation." : "Property access is issued through a verified administrator invitation."}</p></div><div class="invite-body"><p class="eyebrow">${companyAdminInvite ? "Company Admin invitation" : "Property invitation"}</p><h1>${companyAdminInvite ? `You’re invited to manage ${companyName}.` : "Invitation required"}</h1><p class="muted">${companyAdminInvite ? `This invitation is for ${invitedEmail}. Sign in to that TerraLedger account, or create it now. Your Company Admin membership is granted only when you accept this invitation.` : "Open the secure invitation sent by your estate administrator to connect a property record."}</p><div class="form-actions">${companyAdminInvite ? companyAdminActions : button("Sign in", "auth", "primary")}</div></div></section></main>`;
 }
 
-function recordPanel(allocation) {
-  if (!allocation) return empty("No property record is linked", "When your estate team verifies an allocation, its property record will appear here.");
-  const { parcel } = allocation;
-  return `<section class="property-record"><div class="property-map"><div class="record-tag">${uiIcon("shield")} Verified allocation</div>${parcelSvg(true, parcel.boundary_coordinates)}<div class="map-coordinate">${parcel.boundary_coordinates.length ? "Recorded plot boundary" : "Boundary coordinates not yet recorded"}</div></div><div class="property-summary"><p class="kicker"><span></span> Your verified record</p><h1>Plot ${parcel.plot_number}</h1><p class="property-location">${parcel.estate.name}${parcel.estate.state ? ` · ${parcel.estate.state}` : ""}</p><div class="property-badge">${status(allocation.status)}</div><div class="record-metrics"><div><span>Allocation reference</span><strong>${allocation.reference}</strong></div><div><span>Land area</span><strong>${parcel.area_sqm ? `${parcel.area_sqm} m²` : "Not recorded"}</strong></div><div><span>Survey reference</span><strong>${parcel.survey_reference || "Not recorded"}</strong></div><div><span>Boundary data</span><strong>${parcel.boundary_coordinates.length ? "Recorded" : "Not recorded"}</strong></div></div></div></section>`;
-}
+const optionalDetail = (label, value) => value === null || value === undefined || value === ""
+  ? ""
+  : `<div><span>${escapeHtml(label)}</span><strong>${escapeHtml(value)}</strong></div>`;
 
-function propertyDetails(allocation) {
-  if (!allocation) return empty("No allocation found", "There is no verified property allocation linked to your account.");
-  const { parcel } = allocation;
-  const features = Array.isArray(parcel.features) ? parcel.features.join(", ") : parcel.features || "Not recorded";
-  const surveyPlans = allocation.survey_plans || [];
-  const surveySection = surveyPlans.length
-    ? surveyPlans.map((plan) => `<article class="survey-plan-card"><div><strong>${escapeHtml(plan.survey_plan_number || plan.name)}</strong><span>${escapeHtml(plan.surveyor_full_name || "Surveyor not recorded")} · ${escapeHtml(plan.stated_area ? `${plan.stated_area} ${plan.area_unit}` : "Area not recorded")}</span></div>${plan.download_path ? `<div class="form-actions"><a class="button secondary small" href="${recordsApi}/${plan.download_path}/?inline=1" target="_blank" rel="noopener">View PDF</a><a class="button secondary small" href="${recordsApi}/${plan.download_path}/" target="_blank" rel="noopener">Download</a></div>` : ""}</article>`).join("")
-    : `<p class="muted">No survey plan has been uploaded for this property yet.</p>`;
-  return `<section class="panel"><div class="panel-head"><div><p class="eyebrow">Allocation record</p><h2>Property details</h2></div><button class="text-action" data-action="user-page:properties">← My Properties</button></div><div class="detail-list"><div><span>Company</span><strong>${escapeHtml(parcel.estate.company_name)}</strong></div><div><span>Estate</span><strong>${escapeHtml(parcel.estate.name)}</strong></div><div><span>Location</span><strong>${escapeHtml([parcel.estate.local_government_area, parcel.estate.state].filter(Boolean).join(", ") || "Not recorded")}</strong></div><div><span>Plot</span><strong>${escapeHtml(parcel.plot_number)}${parcel.block ? ` · Block ${escapeHtml(parcel.block)}` : ""}</strong></div><div><span>Plot size</span><strong>${parcel.area_sqm ? `${escapeHtml(parcel.area_sqm)} m²` : "Not recorded"}</strong></div><div><span>Property type</span><strong>${escapeHtml(parcel.property_type || "Not recorded")}</strong></div><div><span>Plot features</span><strong>${escapeHtml(features)}</strong></div><div><span>Allocation date</span><strong>${new Date(allocation.allocated_at).toLocaleDateString()}</strong></div><div><span>Allocation status</span>${status(allocation.status)}</div><div><span>Allocation reference</span><strong>${escapeHtml(allocation.reference)}</strong></div></div><p class="muted">An allocation record does not independently establish legal title to property.</p></section><section class="panel"><div class="panel-head"><div><p class="eyebrow">Property document</p><h2>Survey Plan</h2></div>${allocation.status === "active" ? button("Upload survey plan", `upload-property-survey:${allocation.id}`, "primary") : ""}</div><div class="survey-plan-list">${surveySection}</div><p class="muted">Your PDF is stored with this property record. Coordinates are reflected in the boundary view immediately.</p></section>`;
-}
+const dateLabel = (value) => {
+  if (!value) return "";
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? "" : date.toLocaleDateString();
+};
 
-function boundaryGuidancePanel(allocation) {
+function residentBoundaryPanel(allocation) {
   const parcel = allocation.parcel;
-  const hasGuidanceBoundary = parcel.boundary_coordinates?.length >= 3
-    && parcel.boundary_coordinate_reference_system === "EPSG:4326";
-  if (allocation.status !== "active") return "";
-  return `<section class="panel"><div class="panel-head"><div><p class="eyebrow">Recorded boundary</p><h2>Boundary guidance</h2></div></div><p class="muted">Enter WGS84 longitude/latitude coordinates to enable optional live phone guidance. Your location is never stored by default.</p><div class="form-actions">${button("Enter coordinates", `edit-boundary-coordinates:${allocation.id}`, "secondary")}${hasGuidanceBoundary ? button("Start boundary guidance", `start-boundary-guidance:${allocation.id}`, "primary") : ""}</div></section>`;
+  const available = parcel.boundary_verified === true
+    && parcel.boundary_coordinate_reference_system === "EPSG:4326"
+    && Array.isArray(parcel.boundary_coordinates)
+    && parcel.boundary_coordinates.length >= 3;
+  return `<section class="panel"><div class="panel-head"><div><p class="eyebrow">Property boundary</p><h2>Boundary visualisation</h2></div></div>${available
+    ? `<div class="resident-boundary-map" style="--resident-map-scale:${state.residentMapScale || 1}">${parcelSvg(false, parcel.boundary_coordinates)}<div class="resident-map-controls"><button type="button" aria-label="Zoom in" data-action="resident-map-zoom-in">+</button><button type="button" aria-label="Zoom out" data-action="resident-map-zoom-out">−</button><button type="button" aria-label="Reset zoom" data-action="resident-map-zoom-reset">Reset</button></div></div><p class="muted">Verified WGS84 boundary${parcel.boundary_verified_at ? ` · recorded ${escapeHtml(dateLabel(parcel.boundary_verified_at))}` : ""}.</p>${allocation.status === "active" ? `<div class="form-actions">${button("Start GPS guidance", `start-boundary-guidance:${allocation.id}`, "primary")}</div>` : ""}`
+    : `<p class="boundary-unavailable">Boundary visualisation is not yet available for this property.</p>`}<p class="muted">GPS readings are approximate and are not survey-grade measurements or legal proof of a boundary.</p></section>`;
 }
 
-function propertyList(allocations) {
+function residentSurveyPlanCard(plan, compact = false) {
+  const metadata = [
+    plan.surveyor_full_name,
+    plan.surveyor_registration_number,
+    plan.survey_date ? `Surveyed ${dateLabel(plan.survey_date)}` : "",
+    plan.stated_area ? `${plan.stated_area} ${plan.area_unit || ""}`.trim() : "",
+    plan.verification_status ? `Status: ${plan.verification_status.replaceAll("_", " ")}` : "",
+  ].filter(Boolean);
+  return `<article class="survey-plan-card"><div><strong>${escapeHtml(plan.survey_plan_number || plan.name || "Survey plan")}</strong>${!compact && metadata.length ? `<span>${metadata.map(escapeHtml).join(" · ")}</span>` : ""}</div>${plan.download_path ? `<div class="form-actions"><a class="button secondary small" href="${recordsApi}/${plan.download_path}/?inline=1" target="_blank" rel="noopener">Preview</a><a class="button secondary small" href="${recordsApi}/${plan.download_path}/" target="_blank" rel="noopener">Download</a></div>` : `<span class="muted">Document unavailable</span>`}</article>`;
+}
+
+function residentPropertyDetail(allocation) {
+  if (!allocation) return empty("No allocation found", "There is no property allocation linked to your account.");
+  const { parcel } = allocation;
+  const location = [parcel.estate.local_government_area, parcel.estate.state].filter(Boolean).join(", ");
+  const features = Array.isArray(parcel.features) ? parcel.features.filter(Boolean).join(", ") : parcel.features;
+  const plans = allocation.survey_plans || [];
+  const switcher = state.propertyAllocations.length > 1
+    ? `<label class="resident-property-switch">Switch property<select id="resident-property-switch">${state.propertyAllocations.map((item) => `<option value="${item.id}" ${item.id === allocation.id ? "selected" : ""}>${escapeHtml(item.parcel.estate.name)} · ${escapeHtml(item.parcel.plot_number)}</option>`).join("")}</select></label>`
+    : "";
+  return `<section class="panel"><div class="panel-head"><div><p class="eyebrow">Your allocated property</p><h2>Plot ${escapeHtml(parcel.plot_number)}${parcel.block ? ` · Block ${escapeHtml(parcel.block)}` : ""}</h2></div>${status(allocation.status)}</div>${switcher}<div class="detail-list">${optionalDetail("Estate", parcel.estate.name)}${optionalDetail("Company", parcel.estate.company_name)}${optionalDetail("Location", location)}${optionalDetail("Plot number", parcel.plot_number)}${optionalDetail("Block", parcel.block)}${optionalDetail("Property type", parcel.property_type)}${optionalDetail("Plot size", parcel.area_sqm !== null ? `${parcel.area_sqm} m²` : "")}${optionalDetail("Perimeter", parcel.perimeter_m ? `${parcel.perimeter_m} m` : "")}${optionalDetail("Features", features)}${optionalDetail("Plot details", parcel.plot_details)}${optionalDetail("Property notes", parcel.special_requests)}${optionalDetail("Survey plan number", parcel.survey_reference)}${optionalDetail("Allocation date", dateLabel(allocation.allocated_at))}${optionalDetail("Allocation reference", allocation.reference)}</div><p class="muted">Official plot and allocation details are read-only. An allocation record does not independently establish legal title.</p></section>${residentBoundaryPanel(allocation)}<section class="panel"><div class="panel-head"><div><p class="eyebrow">Property documents</p><h2>Survey plans</h2></div>${allocation.status === "active" ? button("Upload survey plan", `upload-property-survey:${allocation.id}`, "primary") : ""}</div>${plans.length ? `<div class="survey-plan-list">${plans.map((plan) => residentSurveyPlanCard(plan)).join("")}</div>` : `<p class="muted">No survey plan document is available for this property yet.</p>`}<p class="muted">Submitted coordinates are not used for visualisation or GPS guidance until a company administrator verifies and records them.</p></section>`;
+}
+
+function residentPropertyList(allocations) {
   if (!allocations.length) return empty("No properties linked yet", "Properties allocated to this email will appear here after you accept their secure invitation.");
   const cards = allocations.map((allocation) => {
     const parcel = allocation.parcel;
-    const features = Array.isArray(parcel.features) ? parcel.features.join(", ") : parcel.features || "Not recorded";
-    const surveyPlans = allocation.survey_plans || [];
-    const surveySection = surveyPlans.length
-      ? surveyPlans.map((plan) => `<div class="survey-plan-card"><div><strong>${escapeHtml(plan.survey_plan_number || plan.name)}</strong></div>${plan.download_path ? `<div class="form-actions"><a class="button secondary small" href="${recordsApi}/${plan.download_path}/?inline=1" target="_blank" rel="noopener">View</a><a class="button secondary small" href="${recordsApi}/${plan.download_path}/" target="_blank" rel="noopener">Download</a></div>` : ""}</div>`).join("")
-      : `<p class="muted">No survey plan has been uploaded for this property yet.</p>`;
-    return `<article class="panel property-card"><div class="panel-head"><div><p class="eyebrow">${escapeHtml(parcel.estate.company_name)}</p><h2>${escapeHtml(parcel.estate.name)}</h2></div>${status(allocation.status)}</div><div class="detail-list"><div><span>Plot</span><strong>${escapeHtml(parcel.plot_number)}${parcel.block ? ` · Block ${escapeHtml(parcel.block)}` : ""}</strong></div><div><span>Plot size</span><strong>${parcel.area_sqm ? `${escapeHtml(parcel.area_sqm)} m²` : "Not recorded"}</strong></div><div><span>Property type</span><strong>${escapeHtml(parcel.property_type || "Not recorded")}</strong></div><div><span>Plot features</span><strong>${escapeHtml(features)}</strong></div><div><span>Allocation date</span><strong>${new Date(allocation.allocated_at).toLocaleDateString()}</strong></div></div><div class="survey-plan-list"><h3>Survey Plan</h3>${surveySection}</div><div class="form-actions">${allocation.status === "active" ? button("Upload survey plan", `upload-property-survey:${allocation.id}`, "primary") : ""}${button("View property details", `property-detail:${allocation.id}`, "secondary")}</div></article>`;
+    return `<article class="panel property-card"><div class="panel-head"><div><p class="eyebrow">${escapeHtml(parcel.estate.company_name)}</p><h2>${escapeHtml(parcel.estate.name)}</h2></div>${status(allocation.status)}</div><p class="resident-plot-number">Plot ${escapeHtml(parcel.plot_number)}${parcel.block ? ` · Block ${escapeHtml(parcel.block)}` : ""}</p><div class="detail-list">${optionalDetail("Property type", parcel.property_type)}${optionalDetail("Plot size", parcel.area_sqm !== null ? `${parcel.area_sqm} m²` : "")}${optionalDetail("Allocation date", dateLabel(allocation.allocated_at))}</div><div class="form-actions">${button("View property", `property-detail:${allocation.id}`, "primary")}</div></article>`;
   }).join("");
-  return `<section><div class="page-head"><div><p class="eyebrow">Your account</p><h1>My Properties</h1><p>Allocations securely linked to your TerraLedger account.</p></div></div><div class="cards">${cards}</div></section>`;
+  return `<section><div class="page-head"><div><p class="eyebrow">Resident portal</p><h1>Welcome, ${escapeHtml(state.user?.full_name || "Resident")}</h1><p>Your properties and allocation records, securely linked to your account.</p></div></div><div class="cards">${cards}</div></section>`;
 }
 
-function content(allocation) {
-  if (state.userPage === "documents") return empty("No documents yet", "Survey plans you upload for your properties will appear here.");
-  if (state.userPage === "allocation") return `${propertyDetails(allocation)}${allocation ? boundaryGuidancePanel(allocation) : ""}`;
-  if (state.userPage === "settings") return `<section class="panel"><div class="panel-head"><div><p class="eyebrow">Account</p><h2>Your access profile</h2></div></div><div class="detail-list"><div><span>Name</span><strong>${state.user.full_name}</strong></div><div><span>Email</span><strong>${state.user.email}</strong></div><div><span>Access</span><strong>Property-holder record view</strong></div></div></section>`;
-  return propertyList(state.propertyAllocations || []);
+function residentDocumentsPage(allocations) {
+  const documents = allocations.flatMap((allocation) => (allocation.survey_plans || [])
+    .filter((plan) => plan.download_path)
+    .map((plan) => ({ allocation, plan })));
+  if (!documents.length) return empty("No property documents yet", "Documents associated with your allocations will appear here when they are available.");
+  return `<section><div class="page-head"><div><p class="eyebrow">Your records</p><h1>Property documents</h1><p>Only documents linked to your own allocations are shown.</p></div></div><div class="cards">${documents.map(({ allocation, plan }) => `<article class="panel"><div class="panel-head"><div><p class="eyebrow">${escapeHtml(allocation.parcel.estate.name)}</p><h2>${escapeHtml(plan.survey_plan_number || plan.name || "Survey plan")}</h2></div></div><p class="muted">Plot ${escapeHtml(allocation.parcel.plot_number)}${plan.uploaded_at ? ` · Added ${escapeHtml(dateLabel(plan.uploaded_at))}` : ""}</p>${residentSurveyPlanCard(plan, true)}</article>`).join("")}</div><p class="muted">Other document types will be listed here once they are stored against an allocation.</p></section>`;
+}
+
+function residentNotificationsPage(allocations) {
+  const notifications = allocations.flatMap((allocation) => {
+    const propertyName = `${allocation.parcel.estate.name} · Plot ${allocation.parcel.plot_number}`;
+    const items = [];
+    if (allocation.invitation?.status === "accepted" && allocation.invitation.accepted_at) {
+      items.push({ date: allocation.invitation.accepted_at, title: "Allocation linked to your account", detail: propertyName });
+    }
+    if (allocation.parcel.updated_at) {
+      items.push({ date: allocation.parcel.updated_at, title: "Property record updated", detail: propertyName });
+    }
+    for (const plan of allocation.survey_plans || []) {
+      if (plan.uploaded_at) items.push({ date: plan.uploaded_at, title: "Survey plan added", detail: `${propertyName} · ${plan.survey_plan_number || plan.name}` });
+    }
+    return items;
+  }).sort((left, right) => new Date(right.date) - new Date(left.date));
+  if (!notifications.length) return empty("No updates yet", "Allocation and document activity for your properties will appear here.");
+  return `<section><div class="page-head"><div><p class="eyebrow">Property activity</p><h1>Notifications</h1><p>Updates are based on recorded allocation and document events.</p></div></div><div class="cards">${notifications.map((item) => `<article class="panel notification-card"><p class="eyebrow">${escapeHtml(dateLabel(item.date))}</p><h2>${escapeHtml(item.title)}</h2><p>${escapeHtml(item.detail)}</p></article>`).join("")}</div></section>`;
+}
+
+function residentAccountPage() {
+  const preferences = state.residentNotificationPreferences || {};
+  return `<section class="resident-account"><div class="page-head"><div><p class="eyebrow">Account</p><h1>Your profile</h1><p>Manage your personal details and security. Property records remain read-only.</p></div></div><section class="panel"><div class="panel-head"><div><p class="eyebrow">Personal information</p><h2>Profile</h2></div></div><form id="account-profile-form" class="workflow-form"><label>Full name<input name="full_name" value="${escapeHtml(state.user.full_name || "")}" maxlength="200" required /></label><label>Email address<input value="${escapeHtml(state.user.email)}" disabled /><small class="muted">Changing your email requires verification.</small></label><p class="form-error" hidden role="alert"></p><div class="form-actions"><button class="button primary" type="submit">Save profile</button></div></form></section><section class="panel"><div class="panel-head"><div><p class="eyebrow">Security</p><h2>Change password</h2></div></div><form id="password-change-form" class="workflow-form"><label>Current password<input name="current_password" type="password" autocomplete="current-password" required /></label><div class="form-grid"><label>New password<input name="new_password" type="password" autocomplete="new-password" required /></label><label>Confirm new password<input name="confirm_password" type="password" autocomplete="new-password" required /></label></div><p class="form-error" hidden role="alert"></p><div class="form-actions"><button class="button primary" type="submit">Update password</button></div></form></section><section class="panel"><div class="panel-head"><div><p class="eyebrow">Preferences</p><h2>Notifications</h2></div></div><form id="resident-notification-settings-form" class="workflow-form"><label class="resident-preference"><input type="checkbox" name="email_enabled" ${preferences.email_enabled ? "checked" : ""} /> Email notifications</label><label class="resident-preference"><input type="checkbox" name="allocation_updates" ${preferences.allocation_updates !== false ? "checked" : ""} /> Allocation updates</label><label class="resident-preference"><input type="checkbox" name="document_updates" ${preferences.document_updates !== false ? "checked" : ""} /> Property document updates</label><label class="resident-preference"><input type="checkbox" name="property_updates" ${preferences.property_updates !== false ? "checked" : ""} /> Property record updates</label><label class="resident-preference"><input type="checkbox" name="estate_announcements" ${preferences.estate_announcements !== false ? "checked" : ""} /> Estate announcements</label><p class="muted">Preferences are saved to your account. Email delivery for resident updates is not currently enabled.</p><p class="form-error" hidden role="alert"></p><div class="form-actions"><button class="button primary" type="submit">Save preferences</button></div></form></section></section>`;
+}
+
+function residentContent(allocation) {
+  if (state.userPage === "documents") return residentDocumentsPage(state.propertyAllocations || []);
+  if (state.userPage === "notifications") return residentNotificationsPage(state.propertyAllocations || []);
+  if (state.userPage === "allocation") return residentPropertyDetail(allocation);
+  if (state.userPage === "settings") return residentAccountPage();
+  return residentPropertyList(state.propertyAllocations || []);
 }
 
 export function userView() {
   const name = state.user?.full_name || "Account";
   const allocation = state.propertyDetail || state.propertyAllocations?.find((item) => item.id === state.selectedAllocationId) || null;
-  const nav = [["properties", "estate", "My Properties"], ["documents", "document", "Documents"], ["settings", "settings", "Account"]];
+  const nav = [
+    ["properties", "estate", "My Properties"],
+    ["documents", "document", "Documents"],
+    ["notifications", "records", "Notifications"],
+    ["settings", "settings", "Account"],
+  ];
   const heading = state.userPage === "allocation" && allocation
     ? `${escapeHtml(allocation.parcel.estate.name)} · Plot ${escapeHtml(allocation.parcel.plot_number)}`
-    : "My Properties";
-  return `<div class="app-shell property-shell"><aside class="sidebar"><a class="brand" href="#user">${brand()}</a><p class="sidebar-label">Property holder</p><nav class="side-nav" aria-label="Property navigation">${nav.map(([key, icon, label]) => `<button aria-label="${label}" class="${state.userPage === key || (key === "properties" && state.userPage === "allocation") ? "active" : ""}" data-action="user-page:${key}"><span class="nav-icon">${uiIcon(icon)}</span><span>${label}</span></button>`).join("")}</nav></aside><section class="main-area"><header class="app-header"><div class="breadcrumb">My Properties / <strong>${heading}</strong></div><div class="header-tools"><span class="workspace-status">${uiIcon("shield")} Property access</span><div class="profile"><div class="profile-avatar">${initials(name)}</div><span>${escapeHtml(name)}</span></div>${button("Sign out", "logout", "secondary")}</div></header><main class="page property-page">${content(allocation)}</main></section></div>`;
+    : state.userPage === "notifications" ? "Notifications"
+      : state.userPage === "documents" ? "Documents"
+        : state.userPage === "settings" ? "Account"
+          : "My Properties";
+  return `<div class="app-shell property-shell"><aside class="sidebar"><a class="brand" href="#user">${brand()}</a><p class="sidebar-label">Resident portal</p><nav class="side-nav" aria-label="Resident portal navigation">${nav.map(([key, icon, label]) => `<button aria-label="${label}" class="${state.userPage === key || (key === "properties" && state.userPage === "allocation") ? "active" : ""}" data-action="user-page:${key}"><span class="nav-icon">${uiIcon(icon)}</span><span>${label}</span></button>`).join("")}</nav></aside><section class="main-area"><header class="app-header"><div class="breadcrumb">Resident Portal / <strong>${heading}</strong></div><div class="header-tools"><span class="workspace-status">${uiIcon("shield")} Property access</span><div class="profile"><div class="profile-avatar">${initials(name)}</div><span>${escapeHtml(name)}</span></div>${button("Sign out", "logout", "secondary")}</div></header><main class="page property-page">${residentContent(allocation)}</main></section></div>`;
 }
