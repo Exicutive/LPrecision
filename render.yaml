@@ -11,7 +11,7 @@ services:
     plan: 1c-2g
     buildCommand: bash build.sh
     preDeployCommand: python backend/manage.py migrate
-    startCommand: gunicorn --chdir backend lprecision.wsgi:application --bind 0.0.0.0:$PORT --workers 2 --timeout 120
+    startCommand: gunicorn --chdir backend lprecision.wsgi:application --bind 0.0.0.0:$PORT --workers ${WEB_CONCURRENCY:-1} --timeout 120
     healthCheckPath: /healthz/
     autoDeployTrigger: commit
     disk:
