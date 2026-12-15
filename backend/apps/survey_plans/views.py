@@ -165,3 +165,32 @@ def recipient_survey_plan_download(request, allocation_id, survey_plan_id):
     if inline:
         response["Content-Security-Policy"] = "sandbox; default-src 'none'"
     return response
+
+
+@require_GET
+@login_required
+def company_survey_plan_download(request, company_id, survey_plan_id):
+    membership = company_admin_required(request, company_id)
+    if not membership:
+        return JsonResponse(
+            {"detail": "Company administrator access is required for this company."},
+            status=403,
+        )
+    plan = SurveyPlan.objects.filter(
+        pk=survey_plan_id,
+        company=membership.company,
+    ).first()
+    if not plan or not plan.document:
+        return JsonResponse({"detail": "Survey plan document not found."}, status=404)
+    inline = request.GET.get("inline") == "1" and plan.file_format == "application/pdf"
+    response = FileResponse(
+        plan.document.open("rb"),
+        as_attachment=not inline,
+        filename=plan.original_filename or f"survey-plan-{plan.pk}.pdf",
+        content_type=plan.file_format if inline else "application/octet-stream",
+    )
+    response["X-Content-Type-Options"] = "nosniff"
+    response["Cache-Control"] = "private, no-store"
+    if inline:
+        response["Content-Security-Policy"] = "sandbox; default-src 'none'"
+    return response

@@ -73,6 +73,7 @@ from apps.records.api_helpers import (
     _survey_plan_data,
     _candidate_data,
     _allocation_data,
+    _property_passport_data,
     _admin_membership_data,
     _invitation_data,
     _company_master_plan,
@@ -125,7 +126,14 @@ def my_property_detail(request, allocation_id):
     ).first()
     if not allocation:
         return JsonResponse({"detail": "Property allocation not found."}, status=404)
-    return JsonResponse({"allocation": _allocation_data(allocation, recipient_view=True)})
+    return JsonResponse({
+        "allocation": _allocation_data(allocation, recipient_view=True),
+        "passport": _property_passport_data(
+            allocation.parcel,
+            selected_allocation=allocation,
+            recipient=request.user,
+        ),
+    })
 
 @require_http_methods(["GET", "POST"])
 @login_required
@@ -299,10 +307,27 @@ def allocation_invitation_status(request):
             {"detail": "The allocation was revoked. Contact the company that allocated the property."},
             status=400,
         )
+    email_record = VerifiedEmail.objects.filter(
+        email__iexact=invitation.recipient_email
+    ).first()
     return JsonResponse({
         "email": invitation.recipient_email,
         "expires_at": invitation.expires_at.isoformat(),
+        "can_claim": _user_can_claim_invited_email(
+            request.user, invitation.recipient_email, email_record
+        ),
     })
+
+
+def _user_can_claim_invited_email(user, email, verified_email):
+    if not user.is_authenticated:
+        return False
+    if verified_email and verified_email.user_id != user.pk:
+        return False
+    return (
+        user.email.strip().casefold() == email.casefold()
+        or bool(verified_email and verified_email.user_id == user.pk)
+    )
 
 
 def _allocation_invitation_unavailable_message(invitation):
@@ -388,16 +413,22 @@ def accept_allocation_invitation(request):
             )
 
         email = invitation.recipient_email.strip().lower()
+        email_record = VerifiedEmail.objects.filter(email__iexact=email).first()
         if request.user.is_authenticated:
             user = request.user
-            if user.email.strip().casefold() != email.casefold():
+            if not _user_can_claim_invited_email(user, email, email_record):
+                if email_record and email_record.user_id != user.pk:
+                    return JsonResponse(
+                        {"detail": "This email address is verified on a different account. Sign in to that account to claim the allocation."},
+                        status=409,
+                    )
                 return JsonResponse(
                     {"detail": "This allocation is tied to a different email. Sign in with the email address that received the invitation."},
                     status=409,
                 )
         else:
             existing_user = User.objects.filter(email__iexact=email).first()
-            if existing_user:
+            if existing_user or email_record:
                 return JsonResponse(
                     {"detail": "An account already exists for this email. Sign in to that account to claim the allocation."},
                     status=409,
@@ -433,16 +464,13 @@ def accept_allocation_invitation(request):
                 )
             created_user = user
 
-        email_record = VerifiedEmail.objects.filter(email__iexact=email).first()
         if email_record and email_record.user_id != user.pk:
             return JsonResponse(
                 {"detail": "This email address is verified on a different account. Contact support for assistance."},
                 status=409,
             )
-        VerifiedEmail.objects.get_or_create(
-            email=email,
-            defaults={"user": user},
-        )
+        if not email_record:
+            VerifiedEmail.objects.get_or_create(email=email, defaults={"user": user})
         allocation.allottee = user
         allocation.status = Allocation.Status.ACTIVE
         allocation.save(update_fields=("allottee", "status", "updated_at"))

@@ -77,6 +77,7 @@ from apps.records.api_helpers import (
     _company_estate,
     _parcel_data,
     _resident_parcel_data,
+    _property_passport_data,
     _master_plan_data,
     _layout_job_data,
     _survey_plan_data,
@@ -166,6 +167,24 @@ def company_parcels(request, company_id):
     return JsonResponse({"parcel": _parcel_data(parcel)}, status=201)
 
 
+@require_GET
+@login_required
+def company_parcel_passport(request, company_id, parcel_id):
+    membership = company_admin_required(request, company_id)
+    if not membership:
+        return JsonResponse(
+            {"detail": "Company administrator access is required for this company."},
+            status=403,
+        )
+    parcel = Parcel.objects.select_related("estate__company").filter(
+        pk=parcel_id,
+        estate__company=membership.company,
+    ).first()
+    if not parcel:
+        return JsonResponse({"detail": "Parcel not found in this company."}, status=404)
+    return JsonResponse({"passport": _property_passport_data(parcel)})
+
+
 @require_POST
 @login_required
 def company_parcel_boundary(request, company_id, parcel_id):
@@ -216,6 +235,10 @@ def company_parcel_boundary(request, company_id, parcel_id):
         actor=request.user,
         action="parcel.boundary_verified",
         company=membership.company,
-        details={"parcel_id": parcel.pk, "vertex_count": len(coordinates)},
+        details={
+            "parcel_id": parcel.pk,
+            "vertex_count": len(coordinates),
+            "verification_notes": notes.strip(),
+        },
     )
     return JsonResponse({"parcel": _parcel_data(parcel)})

@@ -30,7 +30,7 @@ from apps.master_layouts.models import (
 )
 from apps.parcels.models import Parcel
 from apps.platform_admin.models import PlatformAuditEvent, PlatformSetting
-from apps.survey_plans.models import SurveyPlan
+from apps.survey_plans.models import SurveyPlan, SurveyPlanVerificationEvent
 from apps.survey_plans.services import SurveyPlanUploadError, validate_boundary_coordinates
 from apps.allocations.services import (
     create_allocation_invitation,
@@ -225,6 +225,7 @@ def _parcel_data(parcel, *, include_estate_counts=True):
 
 def _resident_parcel_data(parcel):
     data = _parcel_data(parcel, include_estate_counts=False)
+    data["boundary_registered"] = bool(parcel.boundary_coordinates)
     coordinates = []
     if parcel.boundary_verification_status == "verified":
         try:
@@ -384,6 +385,201 @@ def _allocation_data(allocation, *, include_delivery_error=False, recipient_view
             "accepted_at": invitation.accepted_at.isoformat() if invitation.accepted_at else None,
             "failure_reason": (invitation.failure_reason or None) if include_delivery_error else None,
         } if invitation else None),
+    }
+
+def _property_passport_data(parcel, *, selected_allocation=None, recipient=None):
+    recipient_view = recipient is not None
+    allocations = Allocation.objects.filter(parcel=parcel).select_related("allottee")
+    if recipient_view:
+        allocations = allocations.filter(allottee=recipient)
+    allocations = list(allocations.order_by("allocated_at", "pk"))
+    allocation_ids = [allocation.pk for allocation in allocations]
+    if selected_allocation is None and not recipient and allocations:
+        selected_allocation = next(
+            (
+                item for item in reversed(allocations)
+                if item.status in (Allocation.Status.PENDING, Allocation.Status.ACTIVE)
+            ),
+            None,
+        )
+
+    plans = SurveyPlan.objects.filter(parcel=parcel).select_related(
+        "uploaded_by", "verified_by", "allocation"
+    )
+    if recipient_view:
+        plans = plans.filter(allocation_id__in=allocation_ids)
+    else:
+        plans = plans.filter(company_id=parcel.estate.company_id)
+    plans = list(plans.order_by("-uploaded_at"))
+    plan_ids = [plan.pk for plan in plans]
+    verification_events = SurveyPlanVerificationEvent.objects.filter(
+        survey_plan_id__in=plan_ids
+    ).select_related("actor").order_by("-created_at")
+    verification_by_plan = {}
+    timeline = []
+    for event in verification_events:
+        actor_name = (
+            event.actor.get_full_name() or event.actor.username
+            if event.actor_id else None
+        )
+        item = {
+            "category": "survey_verification",
+            "title": f"Survey plan {event.new_status.replace('_', ' ')}",
+            "date": event.created_at.isoformat(),
+            "actor": actor_name,
+            "notes": event.notes or None,
+            "_created_at": event.created_at,
+        }
+        verification_by_plan.setdefault(str(event.survey_plan_id), []).append({
+            "previous_status": event.previous_status or None,
+            "new_status": event.new_status,
+            "notes": event.notes or None,
+            "actor": actor_name,
+            "created_at": event.created_at.isoformat(),
+        })
+        timeline.append(item)
+
+    survey_plans = []
+    for plan in plans:
+        data = _survey_plan_data(plan)
+        if plan.document:
+            if recipient_view:
+                data["download_path"] = (
+                    f"my-property/{plan.allocation_id}/survey-plans/{plan.pk}/download"
+                    if plan.allocation_id
+                    and plan.allocation.status == Allocation.Status.ACTIVE
+                    else None
+                )
+            else:
+                data["download_path"] = (
+                    f"companies/{parcel.estate.company_id}/survey-plans/{plan.pk}/download"
+                )
+        data["verification_history"] = verification_by_plan.get(str(plan.pk), [])
+        survey_plans.append(data)
+
+    allocation_history = []
+    for allocation in allocations:
+        allocation_history.append({
+            "id": allocation.pk,
+            "reference": allocation.reference,
+            "recipient_name": allocation.recipient_name,
+            "recipient_email": None if recipient_view else allocation.recipient_email,
+            "status": allocation.status,
+            "allocated_at": allocation.allocated_at.isoformat(),
+            "updated_at": allocation.updated_at.isoformat(),
+        })
+
+    parcel_data = (
+        _resident_parcel_data(parcel)
+        if recipient_view
+        else _parcel_data(parcel, include_estate_counts=False)
+    )
+    boundary_coordinates = parcel_data["boundary_coordinates"]
+    verified_parcel_data = _resident_parcel_data(parcel)
+    map_coordinates = verified_parcel_data["boundary_coordinates"]
+    company = parcel.estate.company
+
+    related_events = (
+        models.Q(details__parcel_id=parcel.pk)
+        | models.Q(details__parcel_id=str(parcel.pk))
+        | models.Q(details__allocation_id__in=allocation_ids)
+        | models.Q(details__survey_plan_id__in=[str(plan_id) for plan_id in plan_ids])
+    )
+    if recipient_view:
+        parcel_level_events = models.Q(
+            action__in=("parcel.created", "parcel.updated", "parcel.boundary_verified")
+        ) & (
+            models.Q(details__parcel_id=parcel.pk)
+            | models.Q(details__parcel_id=str(parcel.pk))
+        )
+        related_events = (
+            parcel_level_events
+            | models.Q(details__allocation_id__in=allocation_ids)
+            | models.Q(details__survey_plan_id__in=[str(plan_id) for plan_id in plan_ids])
+        )
+    audit_labels = {
+        "parcel.created": "Parcel registered",
+        "parcel.updated": "Parcel information updated",
+        "parcel.allocated": "Parcel allocated",
+        "allocation.revoked": "Allocation revoked",
+        "allocation_invitation.created": "Allocation invitation issued",
+        "allocation_invitation.delivered": "Allocation invitation delivered",
+        "allocation_invitation.accepted": "Allocation linked to recipient",
+        "allocation_invitation.resent": "Allocation invitation resent",
+        "survey_plan.uploaded_by_recipient": "Survey plan uploaded",
+        "survey_plan.boundary_coordinates_submitted": "Boundary coordinates submitted for review",
+        "parcel.boundary_verified": "Boundary marked verified by company administrator",
+    }
+    audit_events = PlatformAuditEvent.objects.filter(
+        company_id=company.pk
+    ).filter(related_events).select_related("actor").order_by("-created_at")
+    for event in audit_events:
+        actor_name = (
+            event.actor.get_full_name() or event.actor.username
+            if event.actor_id else None
+        )
+        timeline.append({
+            "category": "administrative",
+            "title": audit_labels.get(
+                event.action,
+                event.action.replace(".", " · ").replace("_", " ").capitalize(),
+            ),
+            "date": event.created_at.isoformat(),
+            "actor": actor_name,
+            "notes": (
+                event.details.get("verification_notes")
+                if event.action == "parcel.boundary_verified" and not recipient_view
+                else None
+            ),
+            "_created_at": event.created_at,
+        })
+    timeline.sort(key=lambda entry: entry["_created_at"], reverse=True)
+    for entry in timeline:
+        entry.pop("_created_at")
+
+    boundary = {
+        "registration_status": "registered" if parcel.boundary_coordinates else "not_registered",
+        "verification_status": parcel_data["boundary_verification_status"],
+        "coordinate_reference_system": parcel.boundary_coordinate_reference_system or None,
+        "coordinates": boundary_coordinates,
+        "map_coordinates": map_coordinates,
+        "map_available": bool(map_coordinates),
+        "verified_at": parcel.boundary_verified_at.isoformat() if parcel.boundary_verified_at else None,
+        "verified_by": (
+            parcel.boundary_verified_by.get_full_name()
+            or parcel.boundary_verified_by.username
+            if parcel.boundary_verified_by_id else None
+        ),
+        "verification_notes": None if recipient_view else parcel.boundary_verification_notes or None,
+    }
+    allocation_data = None
+    if selected_allocation and selected_allocation.pk in allocation_ids:
+        allocation_data = {
+            "id": selected_allocation.pk,
+            "reference": selected_allocation.reference,
+            "recipient_name": selected_allocation.recipient_name,
+            "allocated_at": selected_allocation.allocated_at.isoformat(),
+            "status": selected_allocation.status,
+            "allocating_company": company.name,
+            "document": None,
+        }
+    return {
+        "property_id": str(parcel.public_id),
+        "company": {"id": company.pk, "name": company.name},
+        "estate": {
+            "id": parcel.estate_id,
+            "name": parcel.estate.name,
+            "address": parcel.estate.address,
+            "state": parcel.estate.state,
+            "local_government_area": parcel.estate.local_government_area,
+        },
+        "parcel": parcel_data,
+        "allocation": allocation_data,
+        "allocation_history": allocation_history,
+        "allocation_document": None,
+        "survey_plans": survey_plans,
+        "boundary": boundary,
+        "history": timeline,
     }
 
 def _admin_membership_data(membership):

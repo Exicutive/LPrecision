@@ -1,5 +1,5 @@
 import { data, state } from "../data.js?v=20261214-auth-flow-diagnostics";
-import { brand, button, status, uiIcon } from "../components.js?v=20261026";
+import { brand, button, parcelSvg, status, uiIcon } from "../components.js?v=20261026";
 import { authView } from "./auth.js?v=20261214-auth-flow-diagnostics";
 
 const platformNavigation = [["overview", "dashboard", "Platform overview"], ["companies", "estate", "Companies"], ["audit", "records", "Audit events"], ["settings", "settings", "Platform settings"]];
@@ -7,6 +7,7 @@ const companyNavigation = [["overview", "dashboard", "Company overview"], ["esta
 const empty = (title, text) => `<section class="panel"><div class="empty"><span class="empty-icon">${uiIcon("records")}</span><h2>${title}</h2><p>${text}</p></div></section>`;
 const table = (headings, rows, message) => rows.length ? `<div class="table-wrap"><table class="data-table"><thead><tr>${headings.map((heading) => `<th>${heading}</th>`).join("")}</tr></thead><tbody>${rows.join("")}</tbody></table></div>` : `<div class="empty">${message}</div>`;
 const statCard = (icon, label, value, note) => `<article class="stat-card"><span>${uiIcon(icon)} ${label}</span><strong>${value ?? 0}</strong><small>${note}</small></article>`;
+const recordsApi = `${window.location.origin}/api/records`;
 const escapeHtml = (value) => String(value ?? "").replace(/[&<>"']/g, (character) => ({
   "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
 })[character]);
@@ -27,7 +28,7 @@ function layout(content, title) {
   const workspace = platform ? "Platform Admin" : data.companySummary?.company?.name || "Company Admin";
   const name = state.user?.full_name || "Administrator";
   const companySwitch = !platform && state.user.company_admin_companies.length > 1 ? `<label class="company-switch" for="company-switch">Company<select id="company-switch">${state.user.company_admin_companies.map((company) => `<option value="${company.id}" ${company.id === state.activeCompanyId ? "selected" : ""}>${company.name}</option>`).join("")}</select></label>` : "";
-  return `<div class="app-shell"><aside class="sidebar"><a class="brand" href="#admin">${brand()}</a><p class="sidebar-label">${workspace}</p><nav class="side-nav" aria-label="${workspace} navigation">${navigation.map(([key, icon, label]) => `<button aria-label="${label}" class="${state.adminPage === key ? "active" : ""}" data-action="admin-page:${key}"><span class="nav-icon">${uiIcon(icon)}</span><span>${label}</span></button>`).join("")}</nav></aside><section class="main-area"><header class="app-header"><div class="breadcrumb">${workspace} / <strong>${title}</strong></div><div class="header-tools">${companySwitch}<span class="workspace-status">${uiIcon("shield")} ${platform ? "Platform access" : "Company-scoped access"}</span><div class="profile"><div class="profile-avatar">${name.slice(0, 2).toUpperCase()}</div><span>${name}</span></div>${button("Sign out", "logout", "secondary")}</div></header><main class="page">${content}</main></section></div>`;
+  return `<div class="app-shell"><aside class="sidebar"><a class="brand" href="#admin">${brand()}</a><p class="sidebar-label">${workspace}</p><nav class="side-nav" aria-label="${workspace} navigation">${navigation.map(([key, icon, label]) => `<button aria-label="${label}" class="${state.adminPage === key || (state.adminPage === "property-passport" && key === "parcels") ? "active" : ""}" data-action="admin-page:${key}"><span class="nav-icon">${uiIcon(icon)}</span><span>${label}</span></button>`).join("")}</nav></aside><section class="main-area"><header class="app-header"><div class="breadcrumb">${workspace} / <strong>${title}</strong></div><div class="header-tools">${companySwitch}<span class="workspace-status">${uiIcon("shield")} ${platform ? "Platform access" : "Company-scoped access"}</span><div class="profile"><div class="profile-avatar">${name.slice(0, 2).toUpperCase()}</div><span>${name}</span></div>${button("Sign out", "logout", "secondary")}</div></header><main class="page">${content}</main></section></div>`;
 }
 
 function platformOverview() {
@@ -119,8 +120,45 @@ function estateDetail() {
 }
 
 function parcels() {
-  const rows = data.parcels.map((item) => `<tr><td>${escapeHtml(item.estate.name)}</td><td><span class="table-title">${escapeHtml(item.name || item.plot_number)}</span><span class="subcell">Plot ${escapeHtml(item.plot_number)}${item.block ? ` · Block ${escapeHtml(item.block)}` : ""}</span></td><td>${escapeHtml(item.property_type || "—")}</td><td>${item.area_sqm ? `${item.area_sqm} m²` : "—"}</td><td>${status(item.status)}</td></tr>`);
-  return layout(`<div class="page-head"><div><p class="eyebrow">Company administration</p><h1>Parcels</h1><p>Create the plots you want to allocate. Survey coordinates are added later by the property holder.</p></div>${button("+ Create parcel", "create-parcel", "primary")}</div><section class="panel">${table(["Estate", "Parcel", "Type", "Area", "Status"], rows, "No company parcels have been created.")}</section>`, "Parcels");
+  const rows = data.parcels.map((item) => `<tr><td>${escapeHtml(item.estate.name)}</td><td><span class="table-title">${escapeHtml(item.name || item.plot_number)}</span><span class="subcell">Plot ${escapeHtml(item.plot_number)}${item.block ? ` · Block ${escapeHtml(item.block)}` : ""}</span></td><td>${escapeHtml(item.property_type || "—")}</td><td>${item.area_sqm ? `${item.area_sqm} m²` : "—"}</td><td>${status(item.status)}</td><td>${button("View Property Passport", `view-property-passport:${item.id}`, "secondary", "small")}</td></tr>`);
+  return layout(`<div class="page-head"><div><p class="eyebrow">Company administration</p><h1>Parcels</h1><p>Create the plots you want to allocate. Survey coordinates are added later by the property holder.</p></div>${button("+ Create parcel", "create-parcel", "primary")}</div><section class="panel">${table(["Estate", "Parcel", "Type", "Area", "Status", "Passport"], rows, "No company parcels have been created.")}</section>`, "Parcels");
+}
+
+function companyPropertyPassport() {
+  const passport = state.propertyPassport;
+  if (!passport) return layout(empty("Property passport unavailable", "This company parcel could not be loaded."), "Property passport");
+  const parcel = passport.parcel;
+  const boundary = passport.boundary || {};
+  const allocation = passport.allocation;
+  const allocationHistory = passport.allocation_history || [];
+  const plans = passport.survey_plans || [];
+  const history = passport.history || [];
+  const features = Array.isArray(parcel.features) ? parcel.features.filter(Boolean).join(", ") : parcel.features;
+  const location = [passport.estate.local_government_area, passport.estate.state].filter(Boolean).join(", ");
+  const dateLabel = (value) => {
+    if (!value) return "";
+    const date = new Date(value);
+    return Number.isNaN(date.getTime()) ? "" : date.toLocaleDateString();
+  };
+  const details = (label, value) => value === null || value === undefined || value === ""
+    ? ""
+    : `<div><span>${escapeHtml(label)}</span><strong>${escapeHtml(value)}</strong></div>`;
+  const tabs = [
+    ["overview", "Overview"],
+    ["allocation", "Allocation"],
+    ["documents", "Survey Documents"],
+    ["boundary", "Plot Boundary"],
+    ["history", "History"],
+  ];
+  const sections = {
+    overview: `<section class="panel resident-section-card"><div class="resident-section-heading"><div><p class="eyebrow">Property identification</p><h2>Overview</h2></div>${status(parcel.status)}</div><div class="detail-list">${details("TerraLedger Property ID", passport.property_id)}${details("Company", passport.company.name)}${details("Estate", passport.estate.name)}${details("Location", location)}${details("Plot number", parcel.plot_number)}${details("Block", parcel.block)}${details("Property type", parcel.property_type)}${details("Plot features", features)}${details("Land area", parcel.area_sqm === null || parcel.area_sqm === undefined ? "" : `${parcel.area_sqm} m²`)}${details("Record last updated", dateLabel(parcel.updated_at))}</div><p class="resident-legal-note">An allocation record is not proof of legal ownership.</p></section>`,
+    allocation: `<section class="panel resident-section-card"><div class="resident-section-heading"><div><p class="eyebrow">Allocation</p><h2>Current allocation</h2></div>${allocation ? status(allocation.status) : status("Not allocated")}</div>${allocation ? `<div class="detail-list">${details("Recipient", allocation.recipient_name)}${details("Allocation date", dateLabel(allocation.allocated_at))}${details("Allocation reference", allocation.reference)}${details("Allocating company", allocation.allocating_company)}</div>` : `<p class="muted">No allocation is currently recorded for this parcel.</p>`}<p class="muted">${passport.allocation_document ? "Allocation document available." : "No allocation document is currently recorded."}</p><p class="resident-legal-note">Company allocation records do not represent government certification of title.</p></section>`,
+    documents: `<section class="panel resident-section-card"><div class="resident-section-heading"><div><p class="eyebrow">Survey records</p><h2>Survey Documents</h2></div></div>${plans.length ? `<div class="survey-plan-list">${plans.map((plan) => `<article class="survey-plan-card"><div><strong>${escapeHtml(plan.survey_plan_number || plan.name || "Survey plan")}</strong><span>${[plan.surveyor_full_name, plan.surveyor_registration_number, plan.survey_date ? `Surveyed ${dateLabel(plan.survey_date)}` : "", plan.stated_area ? `${plan.stated_area} ${plan.area_unit || ""}`.trim() : "", `Status: ${String(plan.verification_status || "pending").replaceAll("_", " ")}`].filter(Boolean).map(escapeHtml).join(" · ")}</span></div>${plan.download_path ? `<div class="form-actions"><a class="button secondary small" href="${recordsApi}/${escapeHtml(plan.download_path)}/?inline=1" target="_blank" rel="noopener">Preview</a><a class="button secondary small" href="${recordsApi}/${escapeHtml(plan.download_path)}/" target="_blank" rel="noopener">Download</a></div>` : `<span class="muted">Document unavailable</span>`}</article>`).join("")}</div>` : `<p class="muted">No survey plans are recorded for this parcel.</p>`}<p class="resident-legal-note">Survey verification is a company record and does not represent government certification.</p></section>`,
+    boundary: `<section class="panel resident-section-card"><div class="resident-section-heading"><div><p class="eyebrow">Geographical information</p><h2>Plot Boundary</h2></div></div><div class="detail-list">${details("Boundary registration", boundary.registration_status === "registered" ? "Coordinates recorded" : "Not registered")}${details("Geographical verification", boundary.verification_status?.replaceAll("_", " "))}${details("Coordinate reference system", boundary.coordinate_reference_system)}${details("Verified by", boundary.verified_by)}${details("Verified at", dateLabel(boundary.verified_at))}${details("Boundary points recorded", boundary.coordinates?.length || "")}</div>${boundary.map_available ? `<div class="resident-boundary-map" style="--resident-map-scale:${state.residentMapScale || 1}">${parcelSvg(false, boundary.map_coordinates)}<div class="resident-map-controls"><button type="button" aria-label="Zoom in" data-action="resident-map-zoom-in">+</button><button type="button" aria-label="Zoom out" data-action="resident-map-zoom-out">−</button><button type="button" aria-label="Reset zoom" data-action="resident-map-zoom-reset">Reset</button></div></div>` : `<p class="boundary-unavailable">Boundary visualisation is not yet available for this property.</p>`}${boundary.coordinates?.length ? `<div class="detail-list">${boundary.coordinates.map((point, index) => details(`Point ${index + 1} (longitude, latitude)`, JSON.stringify(point))).join("")}</div>` : ""}${boundary.verification_notes ? `<p>${escapeHtml(boundary.verification_notes)}</p>` : ""}<p class="resident-legal-note">A company administrator’s verification is not government certification. Only verified geometry is presented on the map.</p></section>`,
+    history: `<section class="panel resident-section-card"><div class="resident-section-heading"><div><p class="eyebrow">Record history</p><h2>Previous allocations</h2></div></div>${allocationHistory.length ? `<div class="resident-activity-list">${allocationHistory.map((item) => `<article class="resident-activity-item"><div><p class="eyebrow">${escapeHtml(dateLabel(item.allocated_at))}</p><h3>${escapeHtml(item.reference)}</h3><p>${escapeHtml(item.recipient_name)}${item.recipient_email ? ` · ${escapeHtml(item.recipient_email)}` : ""} · ${escapeHtml(item.status.replaceAll("_", " "))}</p></div></article>`).join("")}</div>` : `<p class="muted">No allocation history is recorded.</p>`}</section><section class="panel resident-section-card"><div class="resident-section-heading"><div><p class="eyebrow">Activity</p><h2>Verification and administrative history</h2></div></div>${history.length ? `<div class="resident-activity-list">${history.map((item) => `<article class="resident-activity-item"><div><p class="eyebrow">${escapeHtml(dateLabel(item.date))}${item.actor ? ` · ${escapeHtml(item.actor)}` : ""}</p><h3>${escapeHtml(item.title)}</h3>${item.notes ? `<p>${escapeHtml(item.notes)}</p>` : ""}</div></article>`).join("")}</div>` : `<p class="muted">No additional verification or administrative events are recorded.</p>`}</section>`,
+  };
+  const activeSection = sections[state.propertyTab] || sections.overview;
+  return layout(`<div class="page-head"><div><button class="text-action" data-action="admin-page:parcels">← Back to parcels</button><p class="eyebrow">Digital Property Passport</p><h1>${escapeHtml(passport.estate.name)} · Plot ${escapeHtml(parcel.plot_number)}</h1><p>${escapeHtml(passport.company.name)} · ${escapeHtml(passport.property_id)}</p></div><div class="form-actions">${button("Manage allocations", "admin-page:allocations", "secondary")}</div></div><section class="panel"><nav class="record-tabs" aria-label="Property passport sections">${tabs.map(([key, label]) => `<button class="${state.propertyTab === key ? "active" : ""}" data-action="property-tab:${key}">${label}</button>`).join("")}</nav><div class="resident-passport-section">${activeSection}</div></section>`, "Property passport");
 }
 
 function allocations() {
@@ -184,6 +222,6 @@ export function adminView() {
       "Workspace unavailable",
     );
   }
-  const views = state.adminRole === "platform" ? { overview: platformOverview, companies, audit, settings: platformSettings } : { overview: companyOverview, estates, "estate-detail": estateDetail, parcels, allocations, settings: companySettings };
+  const views = state.adminRole === "platform" ? { overview: platformOverview, companies, audit, settings: platformSettings } : { overview: companyOverview, estates, "estate-detail": estateDetail, parcels, "property-passport": companyPropertyPassport, allocations, settings: companySettings };
   return (views[state.adminPage] || views.overview)();
 }

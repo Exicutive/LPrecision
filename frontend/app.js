@@ -130,6 +130,7 @@ function clearSensitiveClientState() {
     user: null, adminRole: null, activeCompanyId: null, propertyAllocations: [],
     residentNotificationPreferences: {}, residentMapScale: 1,
     propertyAllocation: null, propertyDetail: null, selectedAllocationId: null,
+    propertyPassport: null, selectedPassportParcelId: null,
     propertySurveyAllocationId: null, propertyBoundaryAllocationId: null, boundaryGuidance: null,
     selectedParcel: null, selectedEstateId: null, editingEstate: null, modal: null,
     adminAuthorized: false, workspaceLoadError: "", latestCompanyAdminInvitation: null,
@@ -293,11 +294,34 @@ async function completeAllocationInvitation(payload = {}) {
 async function loadPropertyDetail(allocationId) {
   state.recordsLoading = true;
   try {
-    const result = await recordsRequest(`my-property/${allocationId}`);
+    const result = await recordsRequest(`my-property/${allocationId}/passport`);
     state.selectedAllocationId = Number(allocationId);
     state.propertyDetail = result.allocation;
+    state.propertyPassport = result.passport;
+    state.propertyTab = "overview";
     state.userPage = "allocation";
     state.view = "user";
+  } catch (error) {
+    state.toast = error.message;
+  } finally {
+    state.recordsLoading = false;
+    render();
+  }
+}
+
+async function loadCompanyPropertyPassport(parcelId) {
+  state.recordsLoading = true;
+  state.propertyPassport = null;
+  state.propertyTab = "overview";
+  state.residentMapScale = 1;
+  try {
+    const result = await recordsRequest(
+      `companies/${state.activeCompanyId}/parcels/${parcelId}/passport`,
+    );
+    state.selectedPassportParcelId = Number(parcelId);
+    state.propertyPassport = result.passport;
+    state.adminPage = "property-passport";
+    state.view = "admin";
   } catch (error) {
     state.toast = error.message;
   } finally {
@@ -1030,6 +1054,10 @@ function bind() {
   if (companySwitch) {
     companySwitch.addEventListener("change", async () => {
       try {
+        state.propertyPassport = null;
+        state.selectedPassportParcelId = null;
+        state.propertyTab = "overview";
+        state.adminPage = "overview";
         await loadAdminRecords(companySwitch.value);
         render();
       } catch (error) {
@@ -1107,6 +1135,9 @@ function handle(action) {
     return;
   } else if (action.startsWith("property-detail:")) {
     loadPropertyDetail(action.split(":")[1]);
+    return;
+  } else if (action.startsWith("view-property-passport:")) {
+    loadCompanyPropertyPassport(action.split(":")[1]);
     return;
   } else if (action === "accept-allocation") {
     completeAllocationInvitation().catch((error) => {
@@ -1189,7 +1220,10 @@ function handle(action) {
     state.settingsSection = value;
   } else if (kind === "user-page") {
     state.userPage = value;
-    if (value !== "allocation") state.propertyDetail = null;
+    if (value !== "allocation") {
+      state.propertyDetail = null;
+      state.propertyPassport = null;
+    }
     state.view = "user";
   } else if (kind === "property-tab") {
     state.propertyTab = value;

@@ -549,6 +549,7 @@ class AllocationInvitationWorkflowTests(TestCase):
         self.assertEqual(status_response.json(), {
             "email": "recipient@example.com",
             "expires_at": AllocationInvitation.objects.get().expires_at.isoformat(),
+            "can_claim": False,
         })
         self.assertNotIn("parcel", status_response.json())
 
@@ -696,6 +697,144 @@ class AllocationInvitationWorkflowTests(TestCase):
             self.admin_client.get(f"/api/records/companies/{company_two.pk}/allocations/").status_code,
             403,
         )
+
+    def test_recipient_can_access_properties_from_multiple_companies(self):
+        self.issue_allocation(email="multi-company@example.com")
+        first_token = self.invitation_token()
+        recipient_client = Client()
+        self.assertEqual(
+            self.accept_with_password(
+                recipient_client, first_token, full_name="Multi Company Recipient"
+            ).status_code,
+            200,
+        )
+        recipient = User.objects.get(email="multi-company@example.com")
+
+        company_two = Company.objects.create(name="Second Realty", code="second-realty")
+        admin_two = User.objects.create_user(
+            username="second-admin@example.com",
+            email="second-admin@example.com",
+            password="Admin-password-42!",
+        )
+        CompanyMembership.objects.create(company=company_two, user=admin_two)
+        estate_two = Estate.objects.create(
+            company=company_two,
+            name="Second Gardens",
+            code="second-gardens",
+            state="Oyo",
+        )
+        parcel_two = Parcel.objects.create(
+            estate=estate_two,
+            plot_number="B-015",
+            block="West",
+            area_sqm="600.00",
+            property_type="Residential",
+        )
+
+        cross_company_attempt = self.post_json(self.admin_client, self.allocation_url, {
+            "parcel_id": parcel_two.pk,
+            "email": recipient.email,
+            "full_name": "Multi Company Recipient",
+        })
+        self.assertEqual(cross_company_attempt.status_code, 404)
+        self.assertFalse(Allocation.objects.filter(parcel=parcel_two).exists())
+        self.assertEqual(
+            self.admin_client.get(
+                f"/api/records/companies/{company_two.pk}/allocations/"
+            ).status_code,
+            403,
+        )
+
+        admin_two_client = Client()
+        admin_two_client.force_login(admin_two)
+        with self.captureOnCommitCallbacks(execute=True):
+            second_allocation = self.post_json(
+                admin_two_client,
+                f"/api/records/companies/{company_two.pk}/allocations/",
+                {
+                    "parcel_id": parcel_two.pk,
+                    "email": recipient.email,
+                    "full_name": "Multi Company Recipient",
+                },
+            )
+        self.assertEqual(second_allocation.status_code, 201)
+        second_token = self.invitation_token()
+        claimed = self.post_json(
+            recipient_client,
+            "/api/records/allocation-invitations/accept/",
+            {"token": second_token},
+        )
+        self.assertEqual(claimed.status_code, 200)
+        self.assertEqual(User.objects.filter(email__iexact=recipient.email).count(), 1)
+
+        properties = recipient_client.get("/api/records/my-property/").json()["allocations"]
+        self.assertEqual(len(properties), 2)
+        self.assertEqual(
+            {item["parcel"]["estate"]["company_name"] for item in properties},
+            {self.company.name, company_two.name},
+        )
+        second_property = next(
+            item for item in properties if item["parcel"]["plot_number"] == "B-015"
+        )
+        self.assertEqual(second_property["parcel"]["block"], "West")
+        self.assertEqual(second_property["parcel"]["property_type"], "Residential")
+        self.assertEqual(second_property["status"], Allocation.Status.ACTIVE)
+        self.assertTrue(second_property["allocated_at"])
+        self.assertEqual(
+            recipient_client.get(
+                f"/api/records/my-property/{second_property['id']}/"
+            ).status_code,
+            200,
+        )
+        self.assertEqual(
+            admin_two_client.get(
+                f"/api/records/companies/{self.company.pk}/allocations/"
+            ).status_code,
+            403,
+        )
+
+    def test_verified_secondary_email_links_existing_account_without_duplicate(self):
+        self.issue_allocation(email="recipient-alias@example.com")
+        token = self.invitation_token()
+        recipient = User.objects.create_user(
+            username="recipient-primary@example.com",
+            email="recipient-primary@example.com",
+            password="Recipient-password-42!",
+        )
+        VerifiedEmail.objects.create(
+            user=recipient,
+            email="recipient-alias@example.com",
+        )
+
+        anonymous = Client()
+        status_response = anonymous.get(
+            "/api/records/allocation-invitations/status/", {"token": token}
+        )
+        self.assertEqual(status_response.status_code, 200)
+        self.assertFalse(status_response.json()["can_claim"])
+        rejected = self.accept_with_password(anonymous, token)
+        self.assertEqual(rejected.status_code, 409)
+        self.assertFalse(
+            User.objects.filter(email__iexact="recipient-alias@example.com").exists()
+        )
+        allocation = Allocation.objects.get()
+        self.assertIsNone(allocation.allottee_id)
+
+        recipient_client = Client()
+        recipient_client.force_login(recipient)
+        linked_status = recipient_client.get(
+            "/api/records/allocation-invitations/status/", {"token": token}
+        )
+        self.assertTrue(linked_status.json()["can_claim"])
+        accepted = self.post_json(
+            recipient_client,
+            "/api/records/allocation-invitations/accept/",
+            {"token": token},
+        )
+        self.assertEqual(accepted.status_code, 200)
+        allocation.refresh_from_db()
+        self.assertEqual(allocation.allottee, recipient)
+        self.assertEqual(User.objects.filter(email__iexact="recipient-alias@example.com").count(), 0)
 
     def test_resident_property_list_batches_related_record_queries(self):
         resident = User.objects.create_user(

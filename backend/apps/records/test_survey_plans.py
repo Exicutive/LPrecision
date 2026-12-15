@@ -11,6 +11,8 @@ from apps.companies.models import Company, CompanyMembership
 from apps.estates.models import Estate
 from apps.parcels.models import Parcel
 from apps.survey_plans.models import SurveyPlan
+from apps.survey_plans.models import SurveyPlanVerificationEvent
+from apps.platform_admin.models import PlatformAuditEvent
 
 
 User = get_user_model()
@@ -295,6 +297,187 @@ class SurveyPlanWorkflowTests(TestCase):
             f"/api/records/my-property/{self.allocation.pk}/survey-plans/{plan.pk}/"
         )
         self.assertEqual(denied_recipient.status_code, 404)
+
+    def test_recipient_property_passport_contains_only_their_records(self):
+        uploaded = self.recipient_client.post(self.upload_url(), self.upload_data())
+        plan = self.track_uploaded_file(uploaded)
+        plan.verification_status = SurveyPlan.VerificationStatus.VERIFIED
+        plan.verified_by = self.admin
+        plan.save()
+        SurveyPlanVerificationEvent.objects.create(
+            survey_plan=plan,
+            actor=self.admin,
+            previous_status=SurveyPlan.VerificationStatus.PENDING,
+            new_status=SurveyPlan.VerificationStatus.VERIFIED,
+            notes="Company review completed.",
+        )
+
+        former_recipient = User.objects.create_user(
+            username="former-recipient@example.com",
+            email="former-recipient@example.com",
+            password="Secure-pass-482!",
+        )
+        former_allocation = Allocation.objects.create(
+            parcel=self.parcel,
+            reference="SURVEY-ALLOC-OLD",
+            recipient_name="Former Recipient",
+            recipient_email=former_recipient.email,
+            allottee=former_recipient,
+            status=Allocation.Status.REVOKED,
+        )
+        PlatformAuditEvent.objects.create(
+            actor=self.admin,
+            company=self.company,
+            action="allocation.revoked",
+            details={
+                "parcel_id": self.parcel.pk,
+                "allocation_id": former_allocation.pk,
+            },
+        )
+        PlatformAuditEvent.objects.create(
+            actor=self.admin,
+            company=self.company,
+            action="allocation_invitation.accepted",
+            details={"allocation_id": self.allocation.pk},
+        )
+
+        self.parcel.boundary_coordinates = [
+            [3.4, 6.4],
+            [3.5, 6.4],
+            [3.5, 6.5],
+        ]
+        self.parcel.boundary_coordinate_reference_system = "EPSG:4326"
+        self.parcel.save()
+
+        response = self.recipient_client.get(
+            f"/api/records/my-property/{self.allocation.pk}/passport/"
+        )
+        self.assertEqual(response.status_code, 200)
+        passport = response.json()["passport"]
+        self.assertEqual(passport["property_id"], str(self.parcel.public_id))
+        self.assertEqual(passport["company"]["name"], self.company.name)
+        self.assertEqual(passport["estate"]["name"], self.estate.name)
+        self.assertEqual(passport["allocation"]["recipient_name"], "Survey Recipient")
+        self.assertEqual(passport["allocation"]["status"], Allocation.Status.ACTIVE)
+        self.assertIsNone(passport["allocation_document"])
+        self.assertEqual(len(passport["allocation_history"]), 1)
+        self.assertNotIn(
+            "Former Recipient",
+            json.dumps(passport),
+        )
+        self.assertEqual(len(passport["survey_plans"]), 1)
+        self.assertEqual(
+            passport["survey_plans"][0]["verification_history"][0]["new_status"],
+            SurveyPlan.VerificationStatus.VERIFIED,
+        )
+        self.assertEqual(passport["boundary"]["registration_status"], "registered")
+        self.assertEqual(passport["boundary"]["verification_status"], "unverified")
+        self.assertFalse(passport["boundary"]["map_available"])
+        self.assertEqual(passport["boundary"]["coordinates"], [])
+        self.assertIn(
+            "Allocation linked to recipient",
+            [item["title"] for item in passport["history"]],
+        )
+        self.assertNotIn(
+            "Allocation revoked",
+            [item["title"] for item in passport["history"]],
+        )
+
+        wrong_recipient = Client()
+        wrong_recipient.force_login(former_recipient)
+        denied = wrong_recipient.get(
+            f"/api/records/my-property/{self.allocation.pk}/"
+        )
+        self.assertEqual(denied.status_code, 404)
+
+    def test_company_admin_passport_and_survey_download_are_company_scoped(self):
+        uploaded = self.recipient_client.post(self.upload_url(), self.upload_data())
+        plan = self.track_uploaded_file(uploaded)
+        coordinates = [[3.4, 6.4], [3.5, 6.4], [3.5, 6.5]]
+        verified_boundary = self.client.post(
+            f"/api/records/companies/{self.company.pk}/parcels/{self.parcel.pk}/boundary/",
+            data=json.dumps({
+                "coordinate_reference_system": "EPSG:4326",
+                "boundary_coordinates": coordinates,
+                "confirm_verified": True,
+                "verification_notes": "Checked against the survey record.",
+            }),
+            content_type="application/json",
+        )
+        self.assertEqual(verified_boundary.status_code, 200)
+
+        passport_response = self.client.get(
+            f"/api/records/companies/{self.company.pk}/parcels/{self.parcel.pk}/passport/"
+        )
+        self.assertEqual(passport_response.status_code, 200)
+        passport = passport_response.json()["passport"]
+        self.assertEqual(passport["property_id"], str(self.parcel.public_id))
+        self.assertEqual(len(passport["allocation_history"]), 1)
+        self.assertTrue(passport["boundary"]["map_available"])
+        self.assertEqual(passport["boundary"]["map_coordinates"], coordinates)
+        self.assertIn(
+            "Boundary marked verified by company administrator",
+            [item["title"] for item in passport["history"]],
+        )
+        boundary_event = next(
+            item for item in passport["history"]
+            if item["title"] == "Boundary marked verified by company administrator"
+        )
+        self.assertEqual(boundary_event["notes"], "Checked against the survey record.")
+        self.assertEqual(passport["survey_plans"][0]["download_path"],
+                         f"companies/{self.company.pk}/survey-plans/{plan.pk}/download")
+        self.assertEqual(Parcel.objects.filter(pk=self.parcel.pk).count(), 1)
+
+        download_url = (
+            f"/api/records/companies/{self.company.pk}/survey-plans/{plan.pk}/download/"
+        )
+        downloaded = self.client.get(f"{download_url}?inline=1")
+        self.assertEqual(downloaded.status_code, 200)
+        self.assertIn("private", downloaded["Cache-Control"])
+        self.assertIn("no-store", downloaded["Cache-Control"])
+        self.assertEqual(downloaded["Content-Security-Policy"], "sandbox; default-src 'none'")
+        downloaded_content = b"".join(downloaded.streaming_content)
+        downloaded.close()
+        self.assertEqual(downloaded_content, b"%PDF-1.4\nSurvey plan content")
+
+        other_company_access = self.other_admin
+        denied_passport = Client()
+        denied_passport.force_login(other_company_access)
+        self.assertEqual(
+            denied_passport.get(
+                f"/api/records/companies/{self.company.pk}/parcels/{self.parcel.pk}/passport/"
+            ).status_code,
+            403,
+        )
+        denied_download = denied_passport.get(
+            f"/api/records/companies/{self.other_company.pk}/survey-plans/{plan.pk}/download/"
+        )
+        self.assertEqual(denied_download.status_code, 404)
+
+        unallocated_parcel = Parcel.objects.create(
+            estate=self.estate,
+            plot_number="P-101",
+            status=Parcel.Status.AVAILABLE,
+        )
+        unallocated_passport = self.client.get(
+            f"/api/records/companies/{self.company.pk}/parcels/{unallocated_parcel.pk}/passport/"
+        )
+        self.assertEqual(unallocated_passport.status_code, 200)
+        self.assertIsNone(unallocated_passport.json()["passport"]["allocation"])
+        self.assertEqual(unallocated_passport.json()["passport"]["allocation_history"], [])
+        self.assertEqual(unallocated_passport.json()["passport"]["survey_plans"], [])
+
+    def test_property_passport_handles_missing_survey_and_boundary_data(self):
+        response = self.recipient_client.get(
+            f"/api/records/my-property/{self.allocation.pk}/"
+        )
+        self.assertEqual(response.status_code, 200)
+        passport = response.json()["passport"]
+        self.assertEqual(passport["survey_plans"], [])
+        self.assertEqual(passport["boundary"]["registration_status"], "not_registered")
+        self.assertEqual(passport["boundary"]["verification_status"], "unverified")
+        self.assertIsNone(passport["boundary"]["coordinate_reference_system"])
+        self.assertFalse(passport["boundary"]["map_available"])
 
     def test_model_rejects_cross_estate_parcel_relationship(self):
         plan = SurveyPlan(

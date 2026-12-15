@@ -37,6 +37,8 @@ export const state = {
   user: null,
   propertyAllocations: [],
   propertyDetail: null,
+  propertyPassport: null,
+  selectedPassportParcelId: null,
   selectedAllocationId: null,
   residentNotificationPreferences: {},
   residentMapScale: 1,
