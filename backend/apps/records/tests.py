@@ -7,8 +7,10 @@ from unittest.mock import patch as mock_patch
 
 from django.contrib.auth import get_user_model
 from django.core import mail
+from django.db import connection
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import Client, TestCase, override_settings
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from apps.accounts.models import VerifiedEmail
 
@@ -694,6 +696,44 @@ class AllocationInvitationWorkflowTests(TestCase):
             self.admin_client.get(f"/api/records/companies/{company_two.pk}/allocations/").status_code,
             403,
         )
+
+    def test_resident_property_list_batches_related_record_queries(self):
+        resident = User.objects.create_user(
+            username="resident@example.com",
+            email="resident@example.com",
+            password="Resident-password-42!",
+        )
+        now = timezone.now()
+        for index in range(3):
+            parcel = self.parcel if index == 0 else Parcel.objects.create(
+                estate=self.estate,
+                plot_number=f"P-{200 + index}",
+            )
+            allocation = Allocation.objects.create(
+                reference=f"ALLOC-PERF-{index}",
+                parcel=parcel,
+                recipient_name="Resident",
+                recipient_email=resident.email,
+                allottee=resident,
+                status=Allocation.Status.ACTIVE,
+            )
+            AllocationInvitation.objects.create(
+                allocation=allocation,
+                recipient_email=resident.email,
+                token_hash=f"{index + 1:064d}",
+                expires_at=now + timedelta(days=7),
+                status=AllocationInvitation.Status.ACCEPTED,
+                accepted_at=now,
+            )
+
+        resident_client = Client()
+        resident_client.force_login(resident)
+        with CaptureQueriesContext(connection) as queries:
+            response = resident_client.get("/api/records/my-property/")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(len(response.json()["allocations"]), 3)
+        self.assertLessEqual(len(queries), 6)
 
 class AdministrativeHierarchyLayoutRemainderTests(TestCase):
     setUp = AdministrativeHierarchyTests.setUp

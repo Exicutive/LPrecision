@@ -60,6 +60,7 @@ User = get_user_model()
 
 from apps.records.api_helpers import (
     _payload,
+    _prefetch_allocation_details,
     _company_ids_for_user,
     _company_data,
     _estate_data,
@@ -91,6 +92,7 @@ def allocations(request):
             queryset = queryset.filter(parcel__estate__company_id__in=company_ids)
         else:
             queryset = queryset.filter(allottee=request.user)
+    queryset = _prefetch_allocation_details(queryset)
     return JsonResponse({
         "allocations": [
             _allocation_data(item, recipient_view=not platform_admin and not company_admin)
@@ -102,9 +104,11 @@ def allocations(request):
 @login_required
 def my_property(request):
     allocations = list(
-        Allocation.objects.select_related(
-            "parcel__estate__company", "allottee"
-        ).filter(allottee=request.user)
+        _prefetch_allocation_details(
+            Allocation.objects.select_related(
+                "parcel__estate__company", "allottee"
+            ).filter(allottee=request.user)
+        )
     )
     serialized = [_allocation_data(item, recipient_view=True) for item in allocations]
     return JsonResponse({
@@ -115,11 +119,10 @@ def my_property(request):
 @require_GET
 @login_required
 def my_property_detail(request, allocation_id):
-    allocation = (
+    allocation = _prefetch_allocation_details(
         Allocation.objects.select_related("parcel__estate__company", "allottee")
         .filter(pk=allocation_id, allottee=request.user)
-        .first()
-    )
+    ).first()
     if not allocation:
         return JsonResponse({"detail": "Property allocation not found."}, status=404)
     return JsonResponse({"allocation": _allocation_data(allocation, recipient_view=True)})
@@ -130,8 +133,10 @@ def company_allocations(request, company_id):
     membership = company_admin_required(request, company_id)
     if not membership:
         return JsonResponse({"detail": "Company administrator access is required for this company."}, status=403)
-    queryset = Allocation.objects.select_related("parcel__estate", "allottee").filter(
-        parcel__estate__company=membership.company
+    queryset = _prefetch_allocation_details(
+        Allocation.objects.select_related("parcel__estate", "allottee").filter(
+            parcel__estate__company=membership.company
+        )
     )
     if request.method == "GET":
         return JsonResponse({

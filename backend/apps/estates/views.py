@@ -78,6 +78,7 @@ from apps.records.api_helpers import (
     _company_ids_for_user,
     _company_data,
     _estate_data,
+    _with_estate_counts,
     _estate_code,
     _estate_values,
     _company_estate,
@@ -98,15 +99,20 @@ from apps.records.api_helpers import (
 @login_required
 def estates(request):
     if is_platform_admin(request.user):
-        queryset = Estate.objects.all()
+        queryset = Estate.objects.select_related("company", "created_by").all()
     elif CompanyMembership.objects.filter(user=request.user, is_active=True).exists():
-        queryset = Estate.objects.filter(company_id__in=_company_ids_for_user(request.user))
+        queryset = Estate.objects.select_related("company", "created_by").filter(
+            company_id__in=_company_ids_for_user(request.user)
+        )
     else:
         estate_ids = Estate.objects.filter(
             parcels__allocations__allottee=request.user,
             parcels__allocations__status=Allocation.Status.ACTIVE,
         ).values_list("id", flat=True)
-        queryset = Estate.objects.filter(id__in=estate_ids).distinct()
+        queryset = Estate.objects.select_related("company", "created_by").filter(
+            id__in=estate_ids
+        ).distinct()
+    queryset = _with_estate_counts(queryset)
     return JsonResponse({"estates": [_estate_data(estate) for estate in queryset]})
 
 @require_http_methods(["GET", "POST"])
@@ -117,7 +123,9 @@ def company_estates(request, company_id):
         return JsonResponse({"detail": "Company administrator access is required for this company."}, status=403)
     company = membership.company
     if request.method == "GET":
-        queryset = company.estates.select_related("created_by")
+        queryset = _with_estate_counts(
+            company.estates.select_related("company", "created_by")
+        )
         search = request.GET.get("search", "").strip()
         status_value = request.GET.get("status", "").strip().lower()
         if search:

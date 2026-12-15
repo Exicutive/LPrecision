@@ -187,20 +187,29 @@ async function recordsRequest(path, { method = "GET", payload, formData } = {}) 
 async function loadRecords() {
   state.recordsLoading = true;
   try {
+    if (currentEndpoint === "property") {
+      const [property, preferences] = await Promise.all([
+        recordsRequest("my-property"),
+        accountRequest("notification-preferences"),
+      ]);
+      state.propertyAllocations = property.allocations || (property.allocation ? [property.allocation] : []);
+      state.propertyAllocation = property.allocation;
+      state.residentNotificationPreferences = preferences.preferences;
+      return;
+    }
+
     const requests = [
       recordsRequest("estates"),
       recordsRequest("parcels"),
       recordsRequest("allocations"),
       recordsRequest("my-property"),
     ];
-    if (currentEndpoint === "property") requests.push(accountRequest("notification-preferences"));
-    const [estates, parcels, allocations, property, preferences] = await Promise.all(requests);
+    const [estates, parcels, allocations, property] = await Promise.all(requests);
     data.estates = estates.estates;
     data.parcels = parcels.parcels;
     data.allocations = allocations.allocations;
     state.propertyAllocations = property.allocations || (property.allocation ? [property.allocation] : []);
     state.propertyAllocation = property.allocation;
-    if (preferences) state.residentNotificationPreferences = preferences.preferences;
   } finally {
     state.recordsLoading = false;
   }

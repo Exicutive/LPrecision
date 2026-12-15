@@ -105,7 +105,9 @@ def parcels(request):
             allocations__status=Allocation.Status.ACTIVE,
         )
         return JsonResponse({"parcels": [_resident_parcel_data(parcel) for parcel in queryset]})
-    return JsonResponse({"parcels": [_parcel_data(parcel) for parcel in queryset]})
+    return JsonResponse({
+        "parcels": [_parcel_data(parcel, include_estate_counts=False) for parcel in queryset]
+    })
 
 @require_http_methods(["GET", "POST"])
 @login_required
@@ -115,7 +117,9 @@ def company_parcels(request, company_id):
         return JsonResponse({"detail": "Company administrator access is required for this company."}, status=403)
     queryset = Parcel.objects.select_related("estate").filter(estate__company=membership.company)
     if request.method == "GET":
-        return JsonResponse({"parcels": [_parcel_data(item) for item in queryset]})
+        return JsonResponse({
+            "parcels": [_parcel_data(item, include_estate_counts=False) for item in queryset]
+        })
     payload = _payload(request) or {}
     estate_id = payload.get("estate_id")
     estate = membership.company.estates.filter(pk=estate_id).first()

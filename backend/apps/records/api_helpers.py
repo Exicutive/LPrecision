@@ -13,6 +13,7 @@ from django.core.exceptions import ValidationError
 from django.core.validators import validate_email
 from django.core.mail import send_mail
 from django.db import IntegrityError, models, transaction
+from django.db.models import Prefetch
 from django.http import FileResponse, JsonResponse
 from django.utils import timezone
 from django.utils.text import slugify
@@ -103,11 +104,8 @@ def _company_data(company):
         "created_at": company.created_at.isoformat(),
     }
 
-def _estate_data(estate):
-    parcels = estate.parcels
-    parcel_count = parcels.count()
-    allocated_count = parcels.filter(status=Parcel.Status.ALLOCATED).count()
-    return {
+def _estate_data(estate, *, include_counts=True):
+    data = {
         "id": estate.pk,
         "public_id": str(estate.public_id),
         "name": estate.name,
@@ -120,10 +118,6 @@ def _estate_data(estate):
         "image": estate.image.url if estate.image else None,
         "status": estate.status,
         "is_active": estate.is_active,
-        "parcel_count": parcel_count,
-        "allocated_parcel_count": allocated_count,
-        "available_parcel_count": parcels.filter(status=Parcel.Status.AVAILABLE).count(),
-        "survey_plan_count": estate.survey_plans.count(),
         "created_by": (
             estate.created_by.get_full_name() or estate.created_by.username
             if estate.created_by_id else None
@@ -132,6 +126,41 @@ def _estate_data(estate):
         "updated_at": estate.updated_at.isoformat(),
         "company_id": estate.company_id,
     }
+    if include_counts:
+        if hasattr(estate, "parcel_count"):
+            data.update({
+                "parcel_count": estate.parcel_count,
+                "allocated_parcel_count": estate.allocated_parcel_count,
+                "available_parcel_count": estate.available_parcel_count,
+                "survey_plan_count": estate.survey_plan_count,
+            })
+        else:
+            parcels = estate.parcels
+            parcel_count = parcels.count()
+            allocated_count = parcels.filter(status=Parcel.Status.ALLOCATED).count()
+            data.update({
+                "parcel_count": parcel_count,
+                "allocated_parcel_count": allocated_count,
+                "available_parcel_count": parcels.filter(status=Parcel.Status.AVAILABLE).count(),
+                "survey_plan_count": estate.survey_plans.count(),
+            })
+    return data
+
+def _with_estate_counts(queryset):
+    return queryset.annotate(
+        parcel_count=models.Count("parcels", distinct=True),
+        allocated_parcel_count=models.Count(
+            "parcels",
+            filter=models.Q(parcels__status=Parcel.Status.ALLOCATED),
+            distinct=True,
+        ),
+        available_parcel_count=models.Count(
+            "parcels",
+            filter=models.Q(parcels__status=Parcel.Status.AVAILABLE),
+            distinct=True,
+        ),
+        survey_plan_count=models.Count("survey_plans", distinct=True),
+    )
 
 def _estate_code(company, name, *, exclude_id=None):
     """Generate a stable, global-safe code without accepting it from a client."""
@@ -167,11 +196,11 @@ def _company_estate(membership, estate_id):
     """Never retrieve an estate outside the authenticated membership's company."""
     return membership.company.estates.select_related("created_by").filter(pk=estate_id).first()
 
-def _parcel_data(parcel):
+def _parcel_data(parcel, *, include_estate_counts=True):
     return {
         "id": parcel.pk,
         "public_id": str(parcel.public_id),
-        "estate": _estate_data(parcel.estate),
+        "estate": _estate_data(parcel.estate, include_counts=include_estate_counts),
         "name": parcel.name,
         "plot_number": parcel.plot_number,
         "block": parcel.block,
@@ -195,7 +224,7 @@ def _parcel_data(parcel):
 
 
 def _resident_parcel_data(parcel):
-    data = _parcel_data(parcel)
+    data = _parcel_data(parcel, include_estate_counts=False)
     coordinates = []
     if parcel.boundary_verification_status == "verified":
         try:
@@ -297,10 +326,30 @@ def _candidate_data(candidate):
         "created_at": candidate.created_at.isoformat(),
     }
 
+def _prefetch_allocation_details(queryset):
+    return queryset.prefetch_related(
+        Prefetch(
+            "invitations",
+            queryset=AllocationInvitation.objects.order_by("-created_at"),
+            to_attr="_loaded_invitations",
+        ),
+        Prefetch(
+            "survey_plans",
+            queryset=SurveyPlan.objects.select_related("uploaded_by"),
+            to_attr="_loaded_survey_plans",
+        ),
+    )
+
 def _allocation_data(allocation, *, include_delivery_error=False, recipient_view=False):
-    invitation = allocation.invitations.first()
+    invitations = getattr(allocation, "_loaded_invitations", None)
+    invitation = invitations[0] if invitations is not None and invitations else (
+        None if invitations is not None else allocation.invitations.first()
+    )
     survey_plans = []
-    for plan in allocation.survey_plans.all():
+    plans = getattr(allocation, "_loaded_survey_plans", None)
+    if plans is None:
+        plans = allocation.survey_plans.all()
+    for plan in plans:
         survey_plan = _survey_plan_data(plan)
         if recipient_view:
             survey_plan["download_path"] = (
@@ -308,7 +357,11 @@ def _allocation_data(allocation, *, include_delivery_error=False, recipient_view
                 if plan.document and allocation.status == Allocation.Status.ACTIVE else None
             )
         survey_plans.append(survey_plan)
-    parcel = _resident_parcel_data(allocation.parcel) if recipient_view else _parcel_data(allocation.parcel)
+    parcel = (
+        _resident_parcel_data(allocation.parcel)
+        if recipient_view
+        else _parcel_data(allocation.parcel, include_estate_counts=False)
+    )
     return {
         "id": allocation.pk,
         "reference": allocation.reference,
