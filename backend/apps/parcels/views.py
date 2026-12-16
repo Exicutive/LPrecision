@@ -27,7 +27,8 @@ from apps.master_layouts.models import (
     ExtractedParcelCandidate,
     MasterLayoutProcessingJob,
 )
-from apps.parcels.models import Parcel
+from apps.parcels.models import Parcel, ParcelBoundaryVersion
+from apps.parcels.boundary_services import BoundaryValidationError, validate_boundary_points
 from apps.platform_admin.models import PlatformAuditEvent, PlatformSetting
 from apps.survey_plans.models import SurveyPlan
 from apps.allocations.services import (
@@ -205,40 +206,153 @@ def company_parcel_boundary(request, company_id, parcel_id):
     notes = payload.get("verification_notes")
     if not isinstance(notes, str) or not notes.strip() or len(notes.strip()) > 2000:
         return JsonResponse({"detail": "Provide verification notes of up to 2,000 characters."}, status=400)
+    coordinates = payload.get("boundary_coordinates")
+    points = [
+        {"point_id": str(index + 1), "sequence": index + 1, "longitude": point[0], "latitude": point[1]}
+        for index, point in enumerate(coordinates or []) if isinstance(point, (list, tuple)) and len(point) == 2
+    ]
+    if len(points) != len(coordinates or []):
+        return JsonResponse({"detail": "A verified boundary must contain longitude/latitude pairs."}, status=400)
     try:
-        coordinates = validate_boundary_coordinates(
-            payload.get("boundary_coordinates"),
-            payload.get("coordinate_reference_system"),
-        )
-    except SurveyPlanUploadError as error:
+        result = validate_boundary_points(points, payload.get("coordinate_reference_system"), payload.get("datum", "WGS 84"))
+    except BoundaryValidationError as error:
         return JsonResponse({"detail": str(error)}, status=400)
-    if not coordinates:
-        return JsonResponse({"detail": "A verified boundary must contain a valid polygon."}, status=400)
-    parcel.boundary_coordinates = coordinates
-    parcel.boundary_coordinate_reference_system = WGS84_COORDINATE_REFERENCE_SYSTEM
-    parcel.boundary_verification_status = "verified"
-    parcel.boundary_verification_notes = notes.strip()
-    parcel.boundary_verified_by = request.user
-    parcel.boundary_verified_at = timezone.now()
-    parcel.perimeter_m = None
-    parcel.save(update_fields=(
-        "boundary_coordinates",
-        "boundary_coordinate_reference_system",
-        "boundary_verification_status",
-        "boundary_verification_notes",
-        "boundary_verified_by",
-        "boundary_verified_at",
-        "perimeter_m",
-        "updated_at",
-    ))
+    _save_boundary(parcel, result, request.user, Parcel.BoundaryMethod.MANUAL, Parcel.BoundaryStatus.VERIFIED, notes.strip(), review_notes=notes.strip())
     log_event(
         actor=request.user,
         action="parcel.boundary_verified",
         company=membership.company,
         details={
             "parcel_id": parcel.pk,
-            "vertex_count": len(coordinates),
+            "vertex_count": len(points),
             "verification_notes": notes.strip(),
         },
     )
     return JsonResponse({"parcel": _parcel_data(parcel)})
+
+
+def _boundary_parcel(request, company_id, parcel_id):
+    membership = company_admin_required(request, company_id)
+    if not membership:
+        return None, None, JsonResponse({"detail": "Company administrator access is required for this company."}, status=403)
+    parcel = Parcel.objects.select_related("estate__company").filter(pk=parcel_id, estate__company=membership.company).first()
+    if not parcel:
+        return None, None, JsonResponse({"detail": "Parcel not found in this company."}, status=404)
+    return membership, parcel, None
+
+
+def _save_boundary(parcel, result, user, method, status, reason="", review_notes=""):
+    """Persist a new immutable version before making it the current boundary."""
+    now = timezone.now()
+    with transaction.atomic():
+        parcel = Parcel.objects.select_for_update().get(pk=parcel.pk)
+        version_number = parcel.boundary_geometry_version + 1
+        approved = status == Parcel.BoundaryStatus.VERIFIED
+        ParcelBoundaryVersion.objects.create(
+            parcel=parcel, version=version_number, geometry=result["geometry"], points=result["points"],
+            coordinate_reference_system=result["crs"], datum=result["datum"], registration_method=method,
+            calculated_area_sqm=result["area_sqm"], validation_warnings=result["warnings"], status=status,
+            reason=reason, review_notes=review_notes, submitted_by=user,
+            reviewed_by=user if approved else None, reviewed_at=now if approved else None,
+        )
+        coordinates = [[point["longitude"], point["latitude"]] for point in result["points"]] if result["crs"] == "EPSG:4326" else []
+        parcel.boundary_geometry = result["geometry"]
+        parcel.boundary_points = result["points"]
+        parcel.boundary_coordinates = coordinates
+        parcel.original_boundary_coordinates = coordinates
+        parcel.boundary_coordinate_reference_system = result["crs"]
+        parcel.boundary_datum = result["datum"]
+        parcel.boundary_registration_method = method
+        parcel.boundary_status = status
+        parcel.boundary_registered_at = now
+        parcel.boundary_submitted_by = user
+        parcel.boundary_calculated_area_sqm = result["area_sqm"]
+        parcel.boundary_validation_warnings = result["warnings"]
+        parcel.boundary_geometry_version = version_number
+        parcel.boundary_verification_status = "verified" if approved else "unverified"
+        parcel.boundary_verification_notes = review_notes if approved else ""
+        parcel.boundary_verified_by = user if approved else None
+        parcel.boundary_verified_at = now if approved else None
+        parcel.save()
+    return parcel
+
+
+@require_POST
+@login_required
+def company_parcel_boundary_draft(request, company_id, parcel_id):
+    membership, parcel, error = _boundary_parcel(request, company_id, parcel_id)
+    if error: return error
+    payload = _payload(request)
+    if payload is None: return JsonResponse({"detail": "Send a valid JSON request."}, status=400)
+    method = str(payload.get("registration_method", Parcel.BoundaryMethod.MANUAL))
+    if method not in Parcel.BoundaryMethod.values:
+        return JsonResponse({"detail": "Choose a supported boundary registration method."}, status=400)
+    try:
+        result = validate_boundary_points(payload.get("points"), payload.get("coordinate_reference_system"), payload.get("datum"))
+    except BoundaryValidationError as validation_error:
+        return JsonResponse({"detail": str(validation_error)}, status=400)
+    reason = str(payload.get("reason") or "").strip()
+    if len(reason) > 2000: return JsonResponse({"detail": "Reason must be 2,000 characters or fewer."}, status=400)
+    parcel = _save_boundary(parcel, result, request.user, method, Parcel.BoundaryStatus.DRAFT, reason)
+    log_event(actor=request.user, action="parcel.boundary_drafted", company=membership.company, details={"parcel_id": parcel.pk, "version": parcel.boundary_geometry_version})
+    return JsonResponse({"parcel": _parcel_data(parcel)}, status=201)
+
+
+@require_POST
+@login_required
+def company_parcel_boundary_submit(request, company_id, parcel_id):
+    membership, parcel, error = _boundary_parcel(request, company_id, parcel_id)
+    if error: return error
+    if parcel.boundary_status not in (Parcel.BoundaryStatus.DRAFT, Parcel.BoundaryStatus.REJECTED):
+        return JsonResponse({"detail": "Only a draft or rejected boundary can be submitted for review."}, status=400)
+    latest = parcel.boundary_versions.first()
+    latest.status = Parcel.BoundaryStatus.PENDING_REVIEW
+    latest.save(update_fields=("status",))
+    parcel.boundary_status = Parcel.BoundaryStatus.PENDING_REVIEW
+    parcel.boundary_verification_status = "unverified"
+    parcel.save(update_fields=("boundary_status", "boundary_verification_status", "updated_at"))
+    log_event(actor=request.user, action="parcel.boundary_submitted", company=membership.company, details={"parcel_id": parcel.pk, "version": latest.version})
+    return JsonResponse({"parcel": _parcel_data(parcel)})
+
+
+@require_POST
+@login_required
+def company_parcel_boundary_review(request, company_id, parcel_id):
+    membership, parcel, error = _boundary_parcel(request, company_id, parcel_id)
+    if error: return error
+    payload = _payload(request)
+    if payload is None: return JsonResponse({"detail": "Send a valid JSON request."}, status=400)
+    status = str(payload.get("status") or "")
+    if status not in (Parcel.BoundaryStatus.UNDER_REVIEW, Parcel.BoundaryStatus.VERIFIED, Parcel.BoundaryStatus.REJECTED, Parcel.BoundaryStatus.DISPUTED):
+        return JsonResponse({"detail": "Choose a valid review status."}, status=400)
+    if parcel.boundary_status not in (Parcel.BoundaryStatus.PENDING_REVIEW, Parcel.BoundaryStatus.UNDER_REVIEW):
+        return JsonResponse({"detail": "This boundary has not been submitted for review."}, status=400)
+    notes = str(payload.get("review_notes") or "").strip()
+    if not notes or len(notes) > 2000: return JsonResponse({"detail": "Provide review notes of up to 2,000 characters."}, status=400)
+    version = parcel.boundary_versions.first()
+    now = timezone.now()
+    version.status, version.review_notes, version.reviewed_by, version.reviewed_at = status, notes, request.user, now
+    version.save(update_fields=("status", "review_notes", "reviewed_by", "reviewed_at"))
+    parcel.boundary_status = status
+    parcel.boundary_verification_status = "verified" if status == Parcel.BoundaryStatus.VERIFIED else "unverified"
+    parcel.boundary_verification_notes = notes
+    parcel.boundary_verified_by = request.user if status == Parcel.BoundaryStatus.VERIFIED else None
+    parcel.boundary_verified_at = now if status == Parcel.BoundaryStatus.VERIFIED else None
+    parcel.save()
+    log_event(actor=request.user, action="parcel.boundary_reviewed", company=membership.company, details={"parcel_id": parcel.pk, "version": version.version, "status": status})
+    return JsonResponse({"parcel": _parcel_data(parcel)})
+
+
+@require_GET
+@login_required
+def company_parcel_boundary_history(request, company_id, parcel_id):
+    _membership, parcel, error = _boundary_parcel(request, company_id, parcel_id)
+    if error: return error
+    versions = parcel.boundary_versions.select_related("submitted_by", "reviewed_by")
+    return JsonResponse({"versions": [{
+        "version": item.version, "status": item.status, "registration_method": item.registration_method,
+        "coordinate_reference_system": item.coordinate_reference_system, "datum": item.datum or None,
+        "points": item.points, "geometry": item.geometry, "calculated_area_sqm": str(item.calculated_area_sqm) if item.calculated_area_sqm is not None else None,
+        "warnings": item.validation_warnings, "reason": item.reason or None, "review_notes": item.review_notes or None,
+        "submitted_at": item.submitted_at.isoformat(), "reviewed_at": item.reviewed_at.isoformat() if item.reviewed_at else None,
+    } for item in versions]})

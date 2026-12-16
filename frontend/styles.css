@@ -2006,6 +2006,17 @@
   .record-tabs button { padding:9px 12px; border:0; border-radius:8px; background:transparent; color:#65796e; font-size:12px; font-weight:750; white-space:nowrap; }
   .record-tabs button.active { background:#eaf7f1; color:#0c806a; }
   .estate-detail-section { min-height:180px; }
+  .estate-map-toolbar { padding:0 0 16px; border-bottom:1px solid #e5ebe7; }
+  .estate-map-filters { display:grid; grid-template-columns:1.35fr repeat(3,minmax(130px,1fr)) auto; gap:9px; }
+  .estate-map-filters input,.estate-map-filters select { min-height:38px; padding:8px 10px; border:1px solid #dce7e0; border-radius:9px; background:#fff; color:#173a30; font:inherit; font-size:12px; }
+  .estate-map-stats { grid-template-columns:repeat(4,minmax(0,1fr)); margin:16px 0; }
+  .estate-map-stats .stat-card { min-height:104px; padding:17px; }.estate-map-stats .stat-card strong { margin-top:8px; font-size:29px; }
+  .estate-map-layout { display:grid; grid-template-columns:minmax(0,1fr) 260px; gap:16px; align-items:stretch; }
+  .estate-map-wrap { position:relative; min-height:410px; overflow:hidden; border:1px solid #d8e5de; border-radius:13px; background:radial-gradient(circle at 50% 46%,#f7fcf8,#edf5f0); }
+  .estate-map-canvas { display:block; width:100%; height:100%; min-height:410px; cursor:grab; touch-action:none; }.estate-map-canvas:active { cursor:grabbing; }
+  .estate-map-canvas g { transform-origin:center; }.estate-map-parcel { cursor:pointer; }.estate-map-parcel polygon { stroke:#fff; stroke-width:2.5; fill:#51a879; fill-opacity:.72; transition:fill .16s ease,stroke-width .16s ease; }.estate-map-parcel.reserved polygon { fill:#d6a33b; }.estate-map-parcel.allocated polygon { fill:#347ab7; }.estate-map-parcel.archived polygon { fill:#909c96; }.estate-map-parcel.selected polygon,.estate-map-parcel:hover polygon { stroke:#112e25; stroke-width:5; fill-opacity:.95; }.estate-map-parcel text { pointer-events:none; fill:#13372c; font-size:12px; font-weight:800; text-anchor:middle; paint-order:stroke; stroke:#fff; stroke-width:3px; stroke-linejoin:round; }
+  .estate-map-legend { position:absolute; z-index:2; top:12px; left:12px; display:flex; flex-wrap:wrap; gap:6px; }.estate-map-legend span { padding:5px 8px; border-radius:99px; background:rgba(255,255,255,.9); color:#38564b; font-size:10px; font-weight:800; }.estate-map-legend span:before { content:""; display:inline-block; width:7px; height:7px; margin-right:5px; border-radius:50%; background:#51a879; }.estate-map-legend .reserved:before { background:#d6a33b; }.estate-map-legend .allocated:before { background:#347ab7; }.estate-map-legend .archived:before { background:#909c96; }
+  .estate-map-controls { position:absolute; right:12px; bottom:12px; display:flex; gap:5px; }.estate-map-inspector { min-height:240px; padding:18px; border:1px solid #d8e5de; border-radius:13px; background:#f8fbf9; }.estate-map-inspector h3 { margin:4px 0 16px; color:#173a30; }.estate-map-inspector p { color:#687c72; font-size:12px; line-height:1.5; }.estate-map-inspector dl { margin:0 0 18px; }.estate-map-inspector dl div { display:grid; gap:3px; padding:8px 0; border-bottom:1px solid #e4ece7; }.estate-map-inspector dt { color:#7c8e85; font-size:10px; font-weight:800; text-transform:uppercase; }.estate-map-inspector dd { margin:0; color:#28483b; font-size:12px; font-weight:700; overflow-wrap:anywhere; }
   .detail-list { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:0; border-top:1px solid #e5ebe7; }
   .detail-list > div { display:grid; gap:6px; padding:17px 0; border-bottom:1px solid #e5ebe7; }
   .detail-list > div:nth-child(odd) { padding-right:20px; border-right:1px solid #e5ebe7; }
@@ -2014,7 +2025,7 @@
   .detail-list strong { color:#1a3c32; font-size:13px; line-height:1.5; }
   .detail-list .detail-wide { grid-column:1 / -1; padding-right:0; border-right:0; }
   .sr-only { position:absolute; width:1px; height:1px; padding:0; margin:-1px; overflow:hidden; clip:rect(0,0,0,0); white-space:nowrap; border:0; }
-  @media (max-width:800px) { .table-toolbar { align-items:stretch; flex-direction:column; }.search-field { max-width:none; }.detail-list { grid-template-columns:1fr; }.detail-list > div:nth-child(odd),.detail-list > div:nth-child(even) { padding-left:0; padding-right:0; border-right:0; }.table-actions { min-width:145px; } }
+  @media (max-width:800px) { .table-toolbar { align-items:stretch; flex-direction:column; }.search-field { max-width:none; }.detail-list { grid-template-columns:1fr; }.detail-list > div:nth-child(odd),.detail-list > div:nth-child(even) { padding-left:0; padding-right:0; border-right:0; }.table-actions { min-width:145px; }.estate-map-filters { grid-template-columns:1fr 1fr; }.estate-map-layout { grid-template-columns:1fr; }.estate-map-stats { grid-template-columns:1fr 1fr; }.estate-map-wrap,.estate-map-canvas { min-height:330px; } }
 }
 
 /* TerraLedger refinement â€” calm, contemporary SaaS surfaces */

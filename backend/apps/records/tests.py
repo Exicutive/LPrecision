@@ -115,6 +115,56 @@ class AdministrativeHierarchyTests(TestCase):
         self.assertEqual(denied.status_code, 403)
         self.assertEqual(client.get("/api/records/platform/dashboard/").status_code, 403)
 
+    def test_company_estate_map_uses_verified_parcel_geometry_and_live_stats(self):
+        self.parcel_one.boundary_status = Parcel.BoundaryStatus.VERIFIED
+        self.parcel_one.boundary_verification_status = "verified"
+        self.parcel_one.boundary_coordinate_reference_system = "EPSG:4326"
+        self.parcel_one.boundary_geometry = {
+            "type": "Polygon",
+            "coordinates": [[[3.40, 6.40], [3.41, 6.40], [3.41, 6.41], [3.40, 6.40]]],
+        }
+        self.parcel_one.save()
+        unregistered = Parcel.objects.create(estate=self.estate_one, plot_number="A-2")
+        client = Client()
+        client.force_login(self.admin_one)
+        response = client.get(f"/api/records/companies/{self.company_one.pk}/estates/{self.estate_one.pk}/map/")
+        self.assertEqual(response.status_code, 200)
+        body = response.json()
+        self.assertEqual(body["stats"]["total_parcels"], 2)
+        self.assertEqual(body["stats"]["verified_boundaries"], 1)
+        self.assertEqual(body["stats"]["missing_geometry"], 1)
+        mapped = next(item for item in body["parcels"] if item["id"] == self.parcel_one.pk)
+        self.assertEqual(mapped["geometry"]["type"], "Polygon")
+        self.assertIsNone(next(item for item in body["parcels"] if item["id"] == unregistered.pk)["geometry"])
+
+    def test_company_estate_map_rejects_other_company_and_recipient_access(self):
+        client = Client()
+        client.force_login(self.admin_one)
+        self.assertEqual(
+            client.get(f"/api/records/companies/{self.company_two.pk}/estates/{self.estate_two.pk}/map/").status_code,
+            403,
+        )
+        recipient = User.objects.create_user(username="recipient@example.com", password="Strong-pass-42!")
+        client.force_login(recipient)
+        self.assertEqual(
+            client.get(f"/api/records/companies/{self.company_one.pk}/estates/{self.estate_one.pk}/map/").status_code,
+            403,
+        )
+
+    def test_company_estate_map_filters_and_paginates_parcel_records(self):
+        for number, status, property_type in (("A-2", Parcel.Status.RESERVED, "Commercial"), ("B-1", Parcel.Status.ALLOCATED, "Residential")):
+            Parcel.objects.create(estate=self.estate_one, plot_number=number, status=status, property_type=property_type)
+        client = Client()
+        client.force_login(self.admin_one)
+        endpoint = f"/api/records/companies/{self.company_one.pk}/estates/{self.estate_one.pk}/map/"
+        filtered = client.get(endpoint, {"search": "A-2", "allocation_status": "reserved", "property_type": "Commercial", "limit": 1})
+        self.assertEqual(filtered.status_code, 200)
+        self.assertEqual(filtered.json()["pagination"]["total"], 1)
+        self.assertEqual(filtered.json()["parcels"][0]["plot_number"], "A-2")
+        paged = client.get(endpoint, {"limit": 1, "offset": 1})
+        self.assertEqual(paged.status_code, 200)
+        self.assertEqual(paged.json()["pagination"]["returned"], 1)
+
     def test_first_admin_invitation_reuses_existing_account(self):
         invited_user = User.objects.create_user(
             username="invitee@example.com", email="invitee@example.com", password="Strong-pass-42!"

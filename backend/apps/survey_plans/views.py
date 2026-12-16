@@ -142,6 +142,45 @@ def recipient_survey_plan_upload(request, allocation_id):
     data["download_path"] = f"my-property/{allocation.pk}/survey-plans/{plan.pk}/download"
     return JsonResponse({"survey_plan": data, "duplicate": not created}, status=201 if created else 200)
 
+
+@require_POST
+@login_required
+def company_survey_plan_upload(request, company_id, parcel_id):
+    """Company staff upload an individual plan for a parcel's current/allotted record."""
+    membership = company_admin_required(request, company_id)
+    if not membership:
+        return JsonResponse({"detail": "Company administrator access is required for this company."}, status=403)
+    parcel = Parcel.objects.select_related("estate__company").filter(
+        pk=parcel_id, estate__company=membership.company
+    ).first()
+    if not parcel:
+        return JsonResponse({"detail": "Parcel not found in this company."}, status=404)
+    allocation_id = request.POST.get("allocation_id")
+    try:
+        allocation_id = int(allocation_id) if allocation_id else None
+    except (TypeError, ValueError):
+        return JsonResponse({"detail": "Choose a valid allocation for this survey plan."}, status=400)
+    if allocation_id is None:
+        allocation = Allocation.objects.filter(parcel=parcel).exclude(status=Allocation.Status.REVOKED).order_by("-allocated_at").first()
+        allocation_id = allocation.pk if allocation else None
+    if allocation_id is None:
+        return JsonResponse({"detail": "Choose an active parcel allocation before uploading its survey plan."}, status=400)
+    if not Allocation.objects.filter(pk=allocation_id, parcel=parcel).exclude(status=Allocation.Status.REVOKED).exists():
+        return JsonResponse({"detail": "The chosen allocation does not belong to this parcel or is revoked."}, status=400)
+    try:
+        plan, created = create_survey_plan(
+            company=membership.company, allocation_id=allocation_id, uploaded_file=request.FILES.get("document"),
+            metadata=request.POST, user=request.user,
+        )
+    except SurveyPlanUploadError as error:
+        return JsonResponse({"detail": str(error)}, status=400)
+    except ValidationError as error:
+        return JsonResponse({"detail": "; ".join(error.messages)}, status=400)
+    log_event(actor=request.user, action="survey_plan.uploaded_by_company", company=membership.company, details={"survey_plan_id": str(plan.pk), "parcel_id": parcel.pk, "allocation_id": allocation_id})
+    data = _survey_plan_data(plan)
+    data["download_path"] = f"companies/{company_id}/survey-plans/{plan.pk}/download"
+    return JsonResponse({"survey_plan": data, "duplicate": not created}, status=201 if created else 200)
+
 @require_GET
 @login_required
 def recipient_survey_plan_download(request, allocation_id, survey_plan_id):

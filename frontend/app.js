@@ -1,13 +1,15 @@
-import { currentEndpoint, data, state } from "./js/data.js?v=20261214-auth-flow-diagnostics";
-import { adminView } from "./js/views/admin.js?v=20261214-auth-flow-diagnostics";
+import { currentEndpoint, data, state } from "./js/data.js?v=20261216-estate-map";
+import { adminView } from "./js/views/admin.js?v=20261216-estate-map";
 import { authView } from "./js/views/auth.js?v=20261214-auth-flow-diagnostics";
 import {
   allocationModal,
   boundaryGuidanceModal,
   parcelCreationModal,
   parcelModal,
+  parcelBoundaryModal,
+  parcelBoundaryHistoryModal,
   propertySurveyPlanUploadModal,
-} from "./js/views/modals.js?v=20261214-auth-flow-diagnostics";
+} from "./js/views/modals.js?v=20261216-estate-map";
 import { invitationView, userView } from "./js/views/property.js?v=20261214-company-invitation-session-fix";
 import { publicView } from "./js/views/public.js?v=20261214-hero-card-fit";
 
@@ -133,6 +135,8 @@ function clearSensitiveClientState() {
     propertyPassport: null, selectedPassportParcelId: null,
     propertySurveyAllocationId: null, propertyBoundaryAllocationId: null, boundaryGuidance: null,
     selectedParcel: null, selectedEstateId: null, editingEstate: null, modal: null,
+    estateMapData: null, estateMapSearch: "", estateMapAllocationStatus: "", estateMapBoundaryStatus: "",
+    estateMapPropertyType: "", estateMapViewport: { scale: 1, x: 0, y: 0 }, selectedEstateMapParcelId: null,
     adminAuthorized: false, workspaceLoadError: "", latestCompanyAdminInvitation: null,
     invitationActionError: "", invitationActionLoading: false,
   });
@@ -406,7 +410,31 @@ async function loadEstateDetail(estateId) {
     const result = await recordsRequest(`companies/${state.activeCompanyId}/estates/${estateId}`);
     state.selectedEstateId = Number(estateId);
     data.estateDetail = result.estate;
+    state.estateMapData = null;
+    state.selectedEstateMapParcelId = null;
+    state.estateMapViewport = { scale: 1, x: 0, y: 0 };
     state.adminPage = "estate-detail";
+  } catch (error) {
+    state.toast = error.message;
+  } finally {
+    state.recordsLoading = false;
+    render();
+  }
+}
+
+async function loadEstateMap({ append = false } = {}) {
+  if (!state.selectedEstateId) return;
+  state.recordsLoading = true;
+  try {
+    const query = new URLSearchParams({ limit: "150", offset: String(append ? (state.estateMapData?.parcels?.length || 0) : 0) });
+    if (state.estateMapSearch) query.set("search", state.estateMapSearch);
+    if (state.estateMapAllocationStatus) query.set("allocation_status", state.estateMapAllocationStatus);
+    if (state.estateMapBoundaryStatus) query.set("boundary_status", state.estateMapBoundaryStatus);
+    if (state.estateMapPropertyType) query.set("property_type", state.estateMapPropertyType);
+    const result = await recordsRequest(`companies/${state.activeCompanyId}/estates/${state.selectedEstateId}/map?${query}`);
+    state.estateMapData = append && state.estateMapData
+      ? { ...result, parcels: [...state.estateMapData.parcels, ...result.parcels], pagination: { ...result.pagination, returned: state.estateMapData.parcels.length + result.parcels.length } }
+      : result;
   } catch (error) {
     state.toast = error.message;
   } finally {
@@ -497,6 +525,67 @@ async function submitParcel(form) {
   } finally {
     if (submitButton.isConnected) submitButton.disabled = false;
   }
+}
+
+function boundaryPointRow(sequence) {
+  return `<div class="form-grid boundary-point-row" data-sequence="${sequence}"><label>Point / beacon<input name="point_id" maxlength="100" value="${sequence}" required /></label><label>Latitude<input name="latitude" type="number" step="any" /></label><label>Longitude<input name="longitude" type="number" step="any" /></label><label>Easting<input name="easting" type="number" step="any" /></label><label>Northing<input name="northing" type="number" step="any" /></label><label>Notes <span class="field-optional">Optional</span><input name="notes" maxlength="2000" /></label><button type="button" class="button secondary small" data-action="remove-boundary-point">Remove</button></div>`;
+}
+
+async function submitParcelBoundary(form) {
+  const errorMessage = form.querySelector(".form-error");
+  const submitButton = form.querySelector('[type="submit"]');
+  errorMessage.hidden = true;
+  submitButton.disabled = true;
+  try {
+    const fields = new FormData(form);
+    const points = [...form.querySelectorAll(".boundary-point-row")].map((row, index) => {
+      const value = (name) => row.querySelector(`[name="${name}"]`)?.value ?? "";
+      return { point_id: value("point_id"), sequence: index + 1, latitude: value("latitude"), longitude: value("longitude"), easting: value("easting"), northing: value("northing"), notes: value("notes") };
+    });
+    await recordsRequest(`companies/${state.activeCompanyId}/parcels/${state.selectedPassportParcelId}/boundary/draft`, {
+      method: "POST", payload: {
+        points, coordinate_reference_system: fields.get("coordinate_reference_system"), datum: fields.get("datum"),
+        registration_method: fields.get("registration_method"), reason: fields.get("reason"),
+      },
+    });
+    state.modal = null;
+    state.toast = "Boundary draft saved. Submit it for review when the coordinates are ready.";
+    await loadCompanyPropertyPassport(state.selectedPassportParcelId);
+  } catch (error) {
+    errorMessage.textContent = error.message;
+    errorMessage.hidden = false;
+  } finally {
+    if (submitButton.isConnected) submitButton.disabled = false;
+  }
+}
+
+async function submitBoundaryForReview() {
+  try {
+    await recordsRequest(`companies/${state.activeCompanyId}/parcels/${state.selectedPassportParcelId}/boundary/submit`, { method: "POST", payload: {} });
+    state.toast = "Boundary submitted for review.";
+    await loadCompanyPropertyPassport(state.selectedPassportParcelId);
+  } catch (error) { state.toast = error.message; render(); }
+}
+
+async function reviewBoundary(status) {
+  const reviewNotes = window.prompt(status === "verified" ? "Approval notes" : "Review notes (required)");
+  if (!reviewNotes?.trim()) return;
+  try {
+    await recordsRequest(`companies/${state.activeCompanyId}/parcels/${state.selectedPassportParcelId}/boundary/review`, {
+      method: "POST", payload: { status, review_notes: reviewNotes.trim() },
+    });
+    state.toast = status === "verified" ? "Boundary verified." : "Boundary review recorded.";
+    await loadCompanyPropertyPassport(state.selectedPassportParcelId);
+  } catch (error) { state.toast = error.message; render(); }
+}
+
+async function loadBoundaryHistory() {
+  try {
+    const result = await recordsRequest(`companies/${state.activeCompanyId}/parcels/${state.selectedPassportParcelId}/boundary/history`);
+    state.boundaryHistory = result.versions;
+    state.modal = "boundary-history";
+    render();
+  } catch (error) { state.toast = error.message; render(); }
 }
 
 async function uploadPropertySurveyPlan(form) {
@@ -963,6 +1052,8 @@ function render() {
   if (state.modal === "parcel-creation") markup += parcelCreationModal();
   if (state.modal === "parcel") markup += parcelModal();
   if (state.modal === "property-survey-upload") markup += propertySurveyPlanUploadModal();
+  if (state.modal === "parcel-boundary") markup += parcelBoundaryModal();
+  if (state.modal === "boundary-history") markup += parcelBoundaryHistoryModal();
   if (state.modal === "boundary-guidance") markup += boundaryGuidanceModal();
   if (state.toast) markup += `<div class="toast">${state.toast}</div>`;
   app.innerHTML = markup;
@@ -971,7 +1062,7 @@ function render() {
 
 function bind() {
   app.querySelectorAll("[data-action]").forEach((element) => {
-    element.addEventListener("click", () => handle(element.dataset.action));
+    element.addEventListener("click", (event) => handle(element.dataset.action, event));
   });
   const authForm = app.querySelector("#auth-form");
   if (authForm) {
@@ -1013,6 +1104,8 @@ function bind() {
     event.preventDefault();
     uploadPropertySurveyPlan(propertySurveyPlanUploadForm);
   });
+  const parcelBoundaryForm = app.querySelector("#parcel-boundary-form");
+  if (parcelBoundaryForm) parcelBoundaryForm.addEventListener("submit", (event) => { event.preventDefault(); submitParcelBoundary(parcelBoundaryForm); });
   const companyInfoForm = app.querySelector("#company-info-form");
   if (companyInfoForm) companyInfoForm.addEventListener("submit", (event) => {
     event.preventDefault();
@@ -1046,6 +1139,40 @@ function bind() {
   if (estateSearch) estateSearch.addEventListener("input", () => { state.estateSearch = estateSearch.value; render(); });
   const estateStatus = app.querySelector("#estate-status");
   if (estateStatus) estateStatus.addEventListener("change", () => { state.estateStatusFilter = estateStatus.value; render(); });
+  const estateMapFilter = app.querySelector("#estate-map-filter-form");
+  if (estateMapFilter) estateMapFilter.addEventListener("submit", (event) => {
+    event.preventDefault();
+    const values = new FormData(estateMapFilter);
+    state.estateMapSearch = String(values.get("search") || "").trim();
+    state.estateMapAllocationStatus = String(values.get("allocation_status") || "");
+    state.estateMapBoundaryStatus = String(values.get("boundary_status") || "");
+    state.estateMapPropertyType = String(values.get("property_type") || "");
+    state.selectedEstateMapParcelId = null;
+    loadEstateMap();
+  });
+  const mapCanvas = app.querySelector("#estate-map-canvas");
+  if (mapCanvas) {
+    let drag = null;
+    mapCanvas.addEventListener("pointerdown", (event) => {
+      if (event.target.closest(".estate-map-parcel")) return;
+      drag = { x: event.clientX, y: event.clientY, originX: state.estateMapViewport.x, originY: state.estateMapViewport.y };
+      mapCanvas.setPointerCapture(event.pointerId);
+    });
+    mapCanvas.addEventListener("pointermove", (event) => {
+      if (!drag) return;
+      state.estateMapViewport.x = drag.originX + (event.clientX - drag.x) / 2;
+      state.estateMapViewport.y = drag.originY + (event.clientY - drag.y) / 2;
+      const layer = app.querySelector("#estate-map-layer");
+      if (layer) layer.setAttribute("transform", `translate(${state.estateMapViewport.x} ${state.estateMapViewport.y}) scale(${state.estateMapViewport.scale})`);
+    });
+    mapCanvas.addEventListener("pointerup", () => { drag = null; });
+    mapCanvas.addEventListener("wheel", (event) => {
+      event.preventDefault();
+      state.estateMapViewport.scale = Math.max(0.65, Math.min(3, state.estateMapViewport.scale + (event.deltaY < 0 ? 0.12 : -0.12)));
+      const layer = app.querySelector("#estate-map-layer");
+      if (layer) layer.setAttribute("transform", `translate(${state.estateMapViewport.x} ${state.estateMapViewport.y}) scale(${state.estateMapViewport.scale})`);
+    }, { passive: false });
+  }
   const search = document.querySelector("#parcel-search");
   if (search) search.addEventListener("input", filterParcels);
   const filter = document.querySelector("#parcel-status");
@@ -1068,7 +1195,7 @@ function bind() {
   }
 }
 
-function handle(action) {
+function handle(action, event) {
   const [kind, value] = action.split(":");
   if (action === "public") {
     navigateTo("public");
@@ -1105,6 +1232,28 @@ function handle(action) {
   } else if (action === "create-parcel") {
     state.adminPage = "parcels";
     state.modal = "parcel-creation";
+  } else if (action === "enter-parcel-boundary") {
+    state.modal = "parcel-boundary";
+  } else if (action === "add-boundary-point") {
+    const points = app.querySelector("#boundary-points");
+    if (points) points.insertAdjacentHTML("beforeend", boundaryPointRow(points.querySelectorAll(".boundary-point-row").length + 1));
+    return;
+  } else if (action === "remove-boundary-point") {
+    const rows = app.querySelectorAll(".boundary-point-row");
+    if (rows.length > 3) event?.target?.closest(".boundary-point-row")?.remove();
+    return;
+  } else if (action === "submit-boundary-review") {
+    submitBoundaryForReview();
+    return;
+  } else if (action === "approve-boundary") {
+    reviewBoundary("verified");
+    return;
+  } else if (action === "reject-boundary") {
+    reviewBoundary("rejected");
+    return;
+  } else if (action === "view-boundary-history") {
+    loadBoundaryHistory();
+    return;
   } else if (action.startsWith("upload-property-survey:")) {
     state.propertySurveyAllocationId = Number(action.split(":")[1]);
     state.modal = "property-survey-upload";
@@ -1181,6 +1330,24 @@ function handle(action) {
     data.estateDetail = null;
   } else if (action.startsWith("estate-tab:")) {
     state.estateDetailTab = action.split(":")[1];
+    if (state.estateDetailTab === "map" && !state.estateMapData) {
+      loadEstateMap();
+      return;
+    }
+  } else if (action === "load-estate-map") {
+    loadEstateMap();
+    return;
+  } else if (action === "load-more-estate-map") {
+    loadEstateMap({ append: true });
+    return;
+  } else if (action === "estate-map-zoom-in") {
+    state.estateMapViewport.scale = Math.min(3, state.estateMapViewport.scale + 0.2);
+  } else if (action === "estate-map-zoom-out") {
+    state.estateMapViewport.scale = Math.max(0.65, state.estateMapViewport.scale - 0.2);
+  } else if (action === "estate-map-reset") {
+    state.estateMapViewport = { scale: 1, x: 0, y: 0 };
+  } else if (action.startsWith("select-estate-map-parcel:")) {
+    state.selectedEstateMapParcelId = Number(action.split(":")[1]);
   } else if (kind === "invite-company-admin") {
     state.invitationCompanyId = Number(value);
     state.modal = "invite-company-admin";

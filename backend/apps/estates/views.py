@@ -234,3 +234,102 @@ def company_estate_status(request, company_id, estate_id, status):
     estate.save(update_fields=("status", "is_active", "updated_at"))
     log_event(actor=request.user, action=f"estate.{status}", company=membership.company, details={"estate_id": estate.pk})
     return JsonResponse({"estate": _estate_data(estate)})
+
+
+@require_GET
+@login_required
+def company_estate_map(request, company_id, estate_id):
+    """Return a bounded page of verified parcel polygons for the company estate map.
+
+    This deliberately uses individual parcel boundary records. Geometry is fetched
+    only for verified WGS84 parcels, so unregistered/draft records never appear as
+    positioned polygons and large estates do not load every boundary at once.
+    """
+    membership = company_admin_required(request, company_id)
+    if not membership:
+        return JsonResponse({"detail": "Company administrator access is required for this company."}, status=403)
+    estate = _company_estate(membership, estate_id)
+    if not estate:
+        return JsonResponse({"detail": "Estate not found."}, status=404)
+
+    def bounded_int(name, default, maximum):
+        try:
+            value = int(request.GET.get(name, default))
+        except (TypeError, ValueError):
+            value = default
+        return max(0, min(value, maximum))
+
+    limit = max(1, bounded_int("limit", 150, 250))
+    offset = bounded_int("offset", 0, 100000)
+    all_parcels = Parcel.objects.filter(estate=estate)
+    search = request.GET.get("search", "").strip()
+    allocation_status = request.GET.get("allocation_status", "").strip().lower()
+    boundary_status = request.GET.get("boundary_status", "").strip().lower()
+    property_type = request.GET.get("property_type", "").strip()
+    if search:
+        all_parcels = all_parcels.filter(models.Q(plot_number__icontains=search) | models.Q(block__icontains=search))
+    if allocation_status in Parcel.Status.values:
+        all_parcels = all_parcels.filter(status=allocation_status)
+    if boundary_status in Parcel.BoundaryStatus.values:
+        all_parcels = all_parcels.filter(boundary_status=boundary_status)
+    elif boundary_status == "unverified":
+        all_parcels = all_parcels.exclude(boundary_status=Parcel.BoundaryStatus.VERIFIED)
+    if property_type:
+        all_parcels = all_parcels.filter(property_type__iexact=property_type)
+
+    estate_parcels = Parcel.objects.filter(estate=estate)
+    legacy_verified = models.Q(
+        boundary_status=Parcel.BoundaryStatus.NOT_REGISTERED,
+        boundary_verification_status="verified",
+        boundary_coordinate_reference_system="EPSG:4326",
+    )
+    stats = {
+        "total_parcels": estate_parcels.count(),
+        "available_parcels": estate_parcels.filter(status=Parcel.Status.AVAILABLE).count(),
+        "reserved_parcels": estate_parcels.filter(status=Parcel.Status.RESERVED).count(),
+        "allocated_parcels": estate_parcels.filter(status=Parcel.Status.ALLOCATED).count(),
+        "inactive_parcels": estate_parcels.filter(status=Parcel.Status.ARCHIVED).count(),
+        "registered_boundaries": estate_parcels.exclude(boundary_status=Parcel.BoundaryStatus.NOT_REGISTERED).count() + estate_parcels.filter(legacy_verified).count(),
+        "verified_boundaries": estate_parcels.filter(models.Q(boundary_status=Parcel.BoundaryStatus.VERIFIED) | legacy_verified).count(),
+        "awaiting_boundary_review": estate_parcels.filter(boundary_status__in=(Parcel.BoundaryStatus.PENDING_REVIEW, Parcel.BoundaryStatus.UNDER_REVIEW)).count(),
+        "disputed_boundaries": estate_parcels.filter(boundary_status=Parcel.BoundaryStatus.DISPUTED).count(),
+        "missing_geometry": estate_parcels.filter(boundary_status=Parcel.BoundaryStatus.NOT_REGISTERED).count(),
+    }
+    # Prefetching an allocation is bounded to the requested page. Recipient data is
+    # available only inside the authenticated company's workspace.
+    page = all_parcels.select_related("estate").prefetch_related(
+        models.Prefetch("allocations", queryset=Allocation.objects.select_related("allottee").exclude(status=Allocation.Status.REVOKED).order_by("-allocated_at"), to_attr="map_allocations"),
+        models.Prefetch("survey_plans", queryset=SurveyPlan.objects.order_by("-uploaded_at"), to_attr="map_survey_plans"),
+    ).order_by("plot_number", "pk")[offset:offset + limit]
+    parcels = []
+    for parcel in page:
+        # Legacy WGS84 verified records may pre-date boundary_geometry.
+        geometry = parcel.boundary_geometry if isinstance(parcel.boundary_geometry, dict) else {}
+        if not geometry and parcel.boundary_verification_status == "verified" and parcel.boundary_coordinate_reference_system == "EPSG:4326" and len(parcel.boundary_coordinates) >= 3:
+            coordinates = parcel.boundary_coordinates + [parcel.boundary_coordinates[0]]
+            geometry = {"type": "Polygon", "coordinates": [coordinates]}
+        verified = parcel.boundary_status == Parcel.BoundaryStatus.VERIFIED or (
+            parcel.boundary_status == Parcel.BoundaryStatus.NOT_REGISTERED and parcel.boundary_verification_status == "verified"
+        )
+        is_mappable = (
+            verified
+            and parcel.boundary_coordinate_reference_system == "EPSG:4326"
+            and geometry.get("type") == "Polygon"
+        )
+        allocation = parcel.map_allocations[0] if parcel.map_allocations else None
+        plan = parcel.map_survey_plans[0] if parcel.map_survey_plans else None
+        parcels.append({
+            "id": parcel.pk, "plot_number": parcel.plot_number, "block": parcel.block or None,
+            "property_type": parcel.property_type or None, "area_sqm": str(parcel.area_sqm) if parcel.area_sqm is not None else None,
+            "allocation_status": parcel.status, "boundary_status": ("verified" if verified and parcel.boundary_status == Parcel.BoundaryStatus.NOT_REGISTERED else parcel.boundary_status),
+            "boundary_registered": parcel.boundary_status != Parcel.BoundaryStatus.NOT_REGISTERED or verified,
+            "boundary_verification_status": parcel.boundary_verification_status,
+            "geometry": geometry if is_mappable else None,
+            "recipient": ({"name": allocation.recipient_name, "email": allocation.recipient_email} if allocation else None),
+            "survey_plan": ({"id": str(plan.pk), "number": plan.survey_plan_number or plan.name} if plan else None),
+        })
+    return JsonResponse({
+        "estate": {"id": estate.pk, "name": estate.name}, "stats": stats, "parcels": parcels,
+        "pagination": {"limit": limit, "offset": offset, "returned": len(parcels), "total": all_parcels.count()},
+        "property_types": list(estate_parcels.exclude(property_type="").values_list("property_type", flat=True).distinct().order_by("property_type")),
+    })

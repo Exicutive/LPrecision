@@ -15,6 +15,20 @@ class Parcel(models.Model):
         ALLOCATED = "allocated", "Allocated"
         ARCHIVED = "archived", "Archived"
 
+    class BoundaryStatus(models.TextChoices):
+        NOT_REGISTERED = "not_registered", "Not Registered"
+        DRAFT = "draft", "Draft"
+        PENDING_REVIEW = "pending_review", "Pending Review"
+        UNDER_REVIEW = "under_review", "Under Review"
+        VERIFIED = "verified", "Verified"
+        REJECTED = "rejected", "Rejected"
+        DISPUTED = "disputed", "Disputed"
+
+    class BoundaryMethod(models.TextChoices):
+        MANUAL = "manual", "Manual coordinate entry"
+        SURVEY_TRANSCRIPTION = "survey_transcription", "Transcribed from survey plan"
+        SPATIAL_IMPORT = "spatial_import", "Spatial coordinate import"
+
     estate = models.ForeignKey(Estate, on_delete=models.PROTECT, related_name="parcels")
     public_id = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
     name = models.CharField(max_length=200, blank=True)
@@ -49,6 +63,27 @@ class Parcel(models.Model):
         related_name="verified_parcel_boundaries",
     )
     boundary_verified_at = models.DateTimeField(null=True, blank=True)
+    # GeoJSON is intentionally stored as JSON: this deployment uses the existing
+    # database without PostGIS.  It remains portable and preserves the submitted CRS.
+    boundary_geometry = models.JSONField(default=dict, blank=True)
+    boundary_points = models.JSONField(default=list, blank=True)
+    boundary_registration_method = models.CharField(
+        max_length=32, choices=BoundaryMethod.choices, blank=True
+    )
+    boundary_datum = models.CharField(max_length=100, blank=True)
+    boundary_status = models.CharField(
+        max_length=20, choices=BoundaryStatus.choices, default=BoundaryStatus.NOT_REGISTERED
+    )
+    boundary_registered_at = models.DateTimeField(null=True, blank=True)
+    boundary_submitted_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name="submitted_parcel_boundaries",
+    )
+    boundary_calculated_area_sqm = models.DecimalField(
+        max_digits=18, decimal_places=4, null=True, blank=True
+    )
+    boundary_validation_warnings = models.JSONField(default=list, blank=True)
+    boundary_geometry_version = models.PositiveIntegerField(default=0)
     original_boundary_coordinates = models.JSONField(default=list, blank=True)
     perimeter_m = models.DecimalField(max_digits=14, decimal_places=3, null=True, blank=True)
     source_master_plan = models.ForeignKey(
@@ -74,3 +109,37 @@ class Parcel(models.Model):
 
     def __str__(self):
         return f"{self.estate.name} — {self.plot_number}"
+
+
+class ParcelBoundaryVersion(models.Model):
+    """Immutable snapshot of every submitted or reviewed parcel boundary."""
+
+    parcel = models.ForeignKey(Parcel, on_delete=models.PROTECT, related_name="boundary_versions")
+    version = models.PositiveIntegerField()
+    geometry = models.JSONField(default=dict, blank=True)
+    points = models.JSONField(default=list, blank=True)
+    coordinate_reference_system = models.CharField(max_length=150)
+    datum = models.CharField(max_length=100, blank=True)
+    registration_method = models.CharField(max_length=32, choices=Parcel.BoundaryMethod.choices)
+    calculated_area_sqm = models.DecimalField(max_digits=18, decimal_places=4, null=True, blank=True)
+    validation_warnings = models.JSONField(default=list, blank=True)
+    status = models.CharField(max_length=20, choices=Parcel.BoundaryStatus.choices)
+    reason = models.TextField(blank=True)
+    review_notes = models.TextField(blank=True)
+    submitted_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name="parcel_boundary_versions_submitted",
+    )
+    reviewed_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name="parcel_boundary_versions_reviewed",
+    )
+    submitted_at = models.DateTimeField(auto_now_add=True)
+    reviewed_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        db_table = "records_parcelboundaryversion"
+        ordering = ("-version",)
+        constraints = [
+            models.UniqueConstraint(fields=("parcel", "version"), name="parcel_boundary_version_uniq"),
+        ]

@@ -138,15 +138,18 @@ def company_master_layout_process(request, company_id, layout_id):
         return JsonResponse({"master_layout": _master_plan_data(plan), "job": _layout_job_data(job), "detail": "This layout has already been processed."})
     plan, job = MasterLayoutProcessingService.process(plan=plan, job=job)
     log_event(actor=request.user, action="master_layout.processed", company=membership.company, details={"layout_id": str(plan.pk)})
-    schedule_company_notification(
-        company_id=membership.company_id,
-        notification_type="master_layout_processing",
-        subject=f"Master layout processing {job.get_status_display().lower()} — {plan.estate.name}",
-        message=(
-            f"Master layout {plan.original_filename} for {plan.estate.name} "
-            f"finished processing with status: {job.get_status_display()}."
-        ),
-    )
+    # Legacy layout notifications are optional. Estate intelligence is driven by
+    # individually approved parcel boundaries and does not depend on this flow.
+    if "master_layout_processing" in NOTIFICATION_TYPES:
+        schedule_company_notification(
+            company_id=membership.company_id,
+            notification_type="master_layout_processing",
+            subject=f"Master layout processing {job.get_status_display().lower()} — {plan.estate.name}",
+            message=(
+                f"Master layout {plan.original_filename} for {plan.estate.name} "
+                f"finished processing with status: {job.get_status_display()}."
+            ),
+        )
     return JsonResponse({"master_layout": _master_plan_data(plan), "job": _layout_job_data(job)})
 
 @require_GET

@@ -216,6 +216,15 @@ def _parcel_data(parcel, *, include_estate_counts=True):
         "boundary_verification_status": parcel.boundary_verification_status,
         "boundary_verification_notes": parcel.boundary_verification_notes,
         "boundary_verified_at": parcel.boundary_verified_at.isoformat() if parcel.boundary_verified_at else None,
+        "boundary_status": parcel.boundary_status,
+        "boundary_registration_method": parcel.boundary_registration_method or None,
+        "boundary_datum": parcel.boundary_datum or None,
+        "boundary_points": parcel.boundary_points,
+        "boundary_geometry": parcel.boundary_geometry,
+        "boundary_registered_at": parcel.boundary_registered_at.isoformat() if parcel.boundary_registered_at else None,
+        "boundary_calculated_area_sqm": str(parcel.boundary_calculated_area_sqm) if parcel.boundary_calculated_area_sqm is not None else None,
+        "boundary_validation_warnings": parcel.boundary_validation_warnings,
+        "boundary_geometry_version": parcel.boundary_geometry_version,
         "perimeter_m": str(parcel.perimeter_m) if parcel.perimeter_m is not None else None,
         "source_master_plan_id": str(parcel.source_master_plan_id) if parcel.source_master_plan_id else None,
         "extraction_status": parcel.extraction_status,
@@ -225,9 +234,13 @@ def _parcel_data(parcel, *, include_estate_counts=True):
 
 def _resident_parcel_data(parcel):
     data = _parcel_data(parcel, include_estate_counts=False)
-    data["boundary_registered"] = bool(parcel.boundary_coordinates)
+    effective_status = parcel.boundary_status
+    # Preserve visibility of boundaries registered by the pre-versioning workflow.
+    if effective_status == "not_registered" and parcel.boundary_coordinates:
+        effective_status = "verified" if parcel.boundary_verification_status == "verified" else "draft"
+    data["boundary_registered"] = effective_status != "not_registered"
     coordinates = []
-    if parcel.boundary_verification_status == "verified":
+    if effective_status == "verified" and parcel.boundary_coordinate_reference_system == "EPSG:4326":
         try:
             coordinates = validate_boundary_coordinates(
                 parcel.boundary_coordinates,
@@ -238,6 +251,8 @@ def _resident_parcel_data(parcel):
     data["boundary_coordinates"] = coordinates
     data["original_boundary_coordinates"] = coordinates
     data.pop("boundary_verification_notes", None)
+    data.pop("boundary_points", None)
+    data.pop("boundary_geometry", None)
     data["boundary_verified"] = bool(coordinates)
     if not coordinates:
         data["boundary_verification_status"] = "unverified"
@@ -537,10 +552,24 @@ def _property_passport_data(parcel, *, selected_allocation=None, recipient=None)
     for entry in timeline:
         entry.pop("_created_at")
 
+    legacy_boundary = parcel.boundary_status == "not_registered"
+    effective_status = parcel.boundary_status
+    if legacy_boundary and parcel.boundary_coordinates:
+        effective_status = "verified" if parcel.boundary_verification_status == "verified" else "draft"
     boundary = {
-        "registration_status": "registered" if parcel.boundary_coordinates else "not_registered",
-        "verification_status": parcel_data["boundary_verification_status"],
+        # Existing records pre-date the workflow status. Preserve their public API
+        # values while using the richer statuses for newly registered boundaries.
+        "registration_status": "registered" if legacy_boundary and parcel.boundary_coordinates else effective_status,
+        "verification_status": parcel_data["boundary_verification_status"] if legacy_boundary else effective_status,
         "coordinate_reference_system": parcel.boundary_coordinate_reference_system or None,
+        "datum": parcel.boundary_datum or None,
+        "registration_method": parcel.boundary_registration_method or None,
+        "registered_at": parcel.boundary_registered_at.isoformat() if parcel.boundary_registered_at else None,
+        "calculated_area_sqm": str(parcel.boundary_calculated_area_sqm) if parcel.boundary_calculated_area_sqm is not None else None,
+        "validation_warnings": parcel.boundary_validation_warnings,
+        "geometry_version": parcel.boundary_geometry_version,
+        "point_count": len(parcel.boundary_points),
+        "points": [] if recipient_view else parcel.boundary_points,
         "coordinates": boundary_coordinates,
         "map_coordinates": map_coordinates,
         "map_available": bool(map_coordinates),
