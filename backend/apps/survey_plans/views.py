@@ -29,7 +29,7 @@ from apps.master_layouts.models import (
 )
 from apps.parcels.models import Parcel
 from apps.platform_admin.models import PlatformAuditEvent, PlatformSetting
-from apps.survey_plans.models import SurveyPlan
+from apps.survey_plans.models import SurveyPlan, SurveyParcelComparison
 from apps.allocations.services import (
     create_allocation_invitation,
     schedule_allocation_invitation_delivery,
@@ -47,13 +47,144 @@ from apps.survey_plans.services import (
     SurveyPlanUploadError,
     create_survey_plan,
 )
+from apps.survey_plans.comparison import compare_survey_plan
+from apps.parcels.boundary_services import BoundaryValidationError, validate_boundary_points
 from apps.accounts.models import VerifiedEmail
 
 
 User = get_user_model()
 
 
+def _comparison_data(comparison):
+    return {
+        "id": comparison.pk,
+        "survey_plan_id": str(comparison.survey_plan_id),
+        "parcel_id": comparison.parcel_id,
+        "survey_plan_version": comparison.survey_plan_version,
+        "parcel_geometry_version": comparison.parcel_geometry_version,
+        "compared_at": comparison.compared_at.isoformat(),
+        "parameters": comparison.parameters,
+        "result_status": comparison.result_status,
+        "results": comparison.results,
+        "decision": comparison.decision,
+        "notes": comparison.notes or None,
+        "reviewed_by": (comparison.reviewed_by.get_full_name() or comparison.reviewed_by.username) if comparison.reviewed_by_id else None,
+        "reviewed_at": comparison.reviewed_at.isoformat() if comparison.reviewed_at else None,
+    }
+
+
+def _company_plan(request, company_id, survey_plan_id):
+    membership = company_admin_required(request, company_id)
+    if not membership:
+        return None, None, JsonResponse({"detail": "Company administrator access is required for this company."}, status=403)
+    plan = SurveyPlan.objects.select_related("parcel", "allocation").filter(pk=survey_plan_id, company=membership.company).first()
+    if not plan:
+        return None, None, JsonResponse({"detail": "Survey plan not found."}, status=404)
+    return membership, plan, None
+
+
+@require_http_methods(["GET", "POST"])
+@login_required
+def company_survey_plan_comparisons(request, company_id, survey_plan_id):
+    membership, plan, error = _company_plan(request, company_id, survey_plan_id)
+    if error:
+        return error
+    if request.method == "GET":
+        comparisons = plan.parcel_comparisons.select_related("reviewed_by")
+        return JsonResponse({"comparisons": [_comparison_data(item) for item in comparisons]})
+    payload = _payload(request)
+    if payload is None:
+        return JsonResponse({"detail": "Send a valid JSON request."}, status=400)
+    def optional_tolerance(name):
+        value = payload.get(name)
+        if value in (None, ""):
+            return None
+        try:
+            value = float(value)
+        except (TypeError, ValueError):
+            raise ValueError(f"{name.replace('_', ' ').capitalize()} must be a number.")
+        if not value > 0 or not value < 10_000:
+            raise ValueError(f"{name.replace('_', ' ').capitalize()} must be greater than zero and below 10,000.")
+        return value
+    try:
+        accuracy_tolerance_m = optional_tolerance("accuracy_tolerance_m")
+        area_tolerance_percent = optional_tolerance("area_tolerance_percent")
+    except ValueError as validation_error:
+        return JsonResponse({"detail": str(validation_error)}, status=400)
+    results = compare_survey_plan(
+        plan, accuracy_tolerance_m=accuracy_tolerance_m, area_tolerance_percent=area_tolerance_percent,
+    )
+    if not plan.parcel_id:
+        return JsonResponse({"detail": "The survey plan must be associated with a parcel before it can be compared."}, status=400)
+    comparison = SurveyParcelComparison.objects.create(
+        survey_plan=plan, parcel=plan.parcel,
+        survey_plan_version=plan.checksum or plan.updated_at.isoformat(),
+        parcel_geometry_version=plan.parcel.boundary_geometry_version,
+        parameters={"accuracy_tolerance_m": accuracy_tolerance_m, "area_tolerance_percent": area_tolerance_percent},
+        results=results, result_status=results["status"],
+    )
+    log_event(actor=request.user, action="survey_plan.parcel_compared", company=membership.company, details={
+        "survey_plan_id": str(plan.pk), "parcel_id": plan.parcel_id, "comparison_id": comparison.pk, "result_status": comparison.result_status,
+    })
+    return JsonResponse({"comparison": _comparison_data(comparison)}, status=201)
+
+
+@require_POST
+@login_required
+def company_survey_plan_comparison_review(request, company_id, survey_plan_id, comparison_id):
+    membership, plan, error = _company_plan(request, company_id, survey_plan_id)
+    if error:
+        return error
+    comparison = plan.parcel_comparisons.select_related("reviewed_by").filter(pk=comparison_id).first()
+    if not comparison:
+        return JsonResponse({"detail": "Comparison not found."}, status=404)
+    payload = _payload(request)
+    if payload is None:
+        return JsonResponse({"detail": "Send a valid JSON request."}, status=400)
+    decision = str(payload.get("decision") or "")
+    if decision not in SurveyParcelComparison.Decision.values:
+        return JsonResponse({"detail": "Choose a valid comparison decision."}, status=400)
+    notes = str(payload.get("notes") or "").strip()
+    if not notes or len(notes) > 4000:
+        return JsonResponse({"detail": "Provide review notes of up to 4,000 characters."}, status=400)
+    comparison.decision = decision
+    comparison.notes = notes
+    comparison.reviewed_by = request.user
+    comparison.reviewed_at = timezone.now()
+    comparison.save(update_fields=("decision", "notes", "reviewed_by", "reviewed_at"))
+    log_event(actor=request.user, action="survey_plan.comparison_reviewed", company=membership.company, details={
+        "survey_plan_id": str(plan.pk), "parcel_id": plan.parcel_id, "comparison_id": comparison.pk, "decision": decision,
+    })
+    return JsonResponse({"comparison": _comparison_data(comparison)})
+
+
+@require_POST
+@login_required
+def company_survey_plan_coordinates(request, company_id, survey_plan_id):
+    """Store manually transcribed survey points; no OCR or CRS conversion occurs."""
+    membership, plan, error = _company_plan(request, company_id, survey_plan_id)
+    if error:
+        return error
+    payload = _payload(request)
+    if payload is None:
+        return JsonResponse({"detail": "Send a valid JSON request."}, status=400)
+    crs_value = payload.get("coordinate_reference_system") or plan.coordinate_reference_system
+    try:
+        result = validate_boundary_points(payload.get("points"), crs_value, payload.get("datum") or plan.datum)
+    except BoundaryValidationError as validation_error:
+        return JsonResponse({"detail": str(validation_error)}, status=400)
+    plan.survey_boundary_points = result["points"]
+    plan.coordinate_reference_system = result["crs"]
+    plan.datum = result["datum"]
+    plan.save(update_fields=("survey_boundary_points", "coordinate_reference_system", "datum", "updated_at"))
+    log_event(actor=request.user, action="survey_plan.coordinates_transcribed", company=membership.company, details={
+        "survey_plan_id": str(plan.pk), "parcel_id": plan.parcel_id, "point_count": len(result["points"]), "crs": result["crs"],
+    })
+    return JsonResponse({"survey_plan": _survey_plan_data(plan)})
+
+
 from apps.records.api_helpers import (
+    _payload,
     _company_ids_for_user,
     _company_data,
     _estate_data,

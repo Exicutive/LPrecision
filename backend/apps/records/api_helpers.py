@@ -315,6 +315,7 @@ def _survey_plan_data(plan):
         "coordinate_reference_system": plan.coordinate_reference_system,
         "datum": plan.datum,
         "submitted_boundary_coordinates": plan.submitted_boundary_coordinates,
+        "survey_boundary_points": plan.survey_boundary_points,
         "original_filename": plan.original_filename,
         "file_size": plan.file_size,
         "has_document": bool(plan.document),

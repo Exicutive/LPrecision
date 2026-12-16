@@ -1,5 +1,7 @@
 import json
 import uuid
+import json
+from datetime import date
 
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
@@ -98,6 +100,50 @@ class SurveyPlanWorkflowTests(TestCase):
 
     def upload_url(self, allocation_id=None):
         return f"/api/records/my-property/{allocation_id or self.allocation.pk}/survey-plans/"
+
+    def test_company_admin_can_compare_and_review_survey_without_changing_parcel(self):
+        coordinates = [[3.40, 6.40], [3.41, 6.40], [3.41, 6.41]]
+        self.parcel.boundary_status = Parcel.BoundaryStatus.VERIFIED
+        self.parcel.boundary_verification_status = "verified"
+        self.parcel.boundary_coordinate_reference_system = "EPSG:4326"
+        self.parcel.boundary_coordinates = coordinates
+        self.parcel.boundary_geometry = {"type": "Polygon", "coordinates": [coordinates + [coordinates[0]]]}
+        self.parcel.boundary_geometry_version = 1
+        self.parcel.save()
+        plan = SurveyPlan.objects.create(
+            company=self.company, estate=self.estate, parcel=self.parcel, allocation=self.allocation,
+            name="SP-COMPARE", survey_plan_number="SP-COMPARE", surveyor_full_name="A. Surveyor",
+            survey_date=date(2026, 10, 20), stated_area="615000", area_unit="sqm",
+            coordinate_reference_system="EPSG:4326", submitted_boundary_coordinates=coordinates,
+            uploaded_by=self.admin,
+        )
+        endpoint = f"/api/records/companies/{self.company.pk}/survey-plans/{plan.pk}/comparisons/"
+        compared = self.client.post(endpoint, data=json.dumps({"accuracy_tolerance_m": 1, "area_tolerance_percent": 1}), content_type="application/json")
+        self.assertEqual(compared.status_code, 201, compared.content)
+        result = compared.json()["comparison"]
+        self.assertEqual(result["result_status"], "consistent")
+        self.parcel.refresh_from_db()
+        self.assertEqual(self.parcel.boundary_geometry_version, 1)
+        review = self.client.post(
+            f"{endpoint}{result['id']}/review/", data=json.dumps({"decision": "accepted", "notes": "Measurements reviewed."}), content_type="application/json",
+        )
+        self.assertEqual(review.status_code, 200, review.content)
+        self.assertEqual(review.json()["comparison"]["decision"], "accepted")
+        transcribed = self.client.post(
+            f"/api/records/companies/{self.company.pk}/survey-plans/{plan.pk}/coordinates/",
+            data=json.dumps({
+                "coordinate_reference_system": "EPSG:26331", "datum": "Minna",
+                "points": [
+                    {"point_id": "B1", "sequence": 1, "easting": 500000, "northing": 710000},
+                    {"point_id": "B2", "sequence": 2, "easting": 500020, "northing": 710000},
+                    {"point_id": "B3", "sequence": 3, "easting": 500020, "northing": 710020},
+                ],
+            }), content_type="application/json",
+        )
+        self.assertEqual(transcribed.status_code, 200, transcribed.content)
+        self.assertEqual(transcribed.json()["survey_plan"]["coordinate_reference_system"], "EPSG:26331")
+        self.assertEqual(len(transcribed.json()["survey_plan"]["survey_boundary_points"]), 3)
+        self.assertEqual(self.recipient_client.get(endpoint).status_code, 403)
 
     def track_uploaded_file(self, response):
         plan = SurveyPlan.objects.get(pk=response.json()["survey_plan"]["id"])

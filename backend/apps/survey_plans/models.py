@@ -60,6 +60,8 @@ class SurveyPlan(models.Model):
     datum = models.CharField(max_length=100, blank=True)
     notes = models.TextField(blank=True)
     submitted_boundary_coordinates = models.JSONField(default=list, blank=True)
+    # Explicitly transcribed points.  Documents are never OCR-extracted into this field.
+    survey_boundary_points = models.JSONField(default=list, blank=True)
     original_filename = models.CharField(max_length=255, blank=True)
     document = models.FileField(
         upload_to="survey-plans/%Y/%m/", storage=PrivateSurveyPlanStorage(), blank=True
@@ -150,4 +152,48 @@ class SurveyPlanVerificationEvent(models.Model):
         ordering = ("-created_at",)
         indexes = [
             models.Index(fields=("survey_plan", "-created_at"), name="survey_verify_plan_date_idx"),
+        ]
+
+
+class SurveyParcelComparison(models.Model):
+    """An immutable survey-to-approved-parcel comparison, with review metadata."""
+
+    class ResultStatus(models.TextChoices):
+        CONSISTENT = "consistent", "Match appears consistent"
+        BOUNDARY_DISCREPANCY = "boundary_discrepancy", "Possible boundary discrepancy"
+        AREA_DISCREPANCY = "area_discrepancy", "Area discrepancy"
+        POSSIBLE_OVERLAP = "possible_overlap", "Possible overlap"
+        MISSING_INFORMATION = "missing_information", "Missing comparison information"
+        CRS_MISMATCH = "crs_mismatch", "CRS mismatch"
+        INVALID_GEOMETRY = "invalid_geometry", "Invalid geometry"
+        REQUIRES_SURVEYOR_REVIEW = "requires_surveyor_review", "Requires surveyor review"
+
+    class Decision(models.TextChoices):
+        PENDING = "pending", "Pending review"
+        ACCEPTED = "accepted", "Accepted for company record"
+        REQUIRES_SURVEYOR_REVIEW = "requires_surveyor_review", "Requires surveyor review"
+        REJECTED = "rejected", "Rejected"
+
+    survey_plan = models.ForeignKey(SurveyPlan, on_delete=models.PROTECT, related_name="parcel_comparisons")
+    parcel = models.ForeignKey(Parcel, on_delete=models.PROTECT, related_name="survey_comparisons")
+    survey_plan_version = models.CharField(max_length=100)
+    parcel_geometry_version = models.PositiveIntegerField(default=0)
+    compared_at = models.DateTimeField(auto_now_add=True)
+    parameters = models.JSONField(default=dict)
+    results = models.JSONField(default=dict)
+    result_status = models.CharField(max_length=32, choices=ResultStatus.choices)
+    decision = models.CharField(max_length=32, choices=Decision.choices, default=Decision.PENDING)
+    notes = models.TextField(blank=True)
+    reviewed_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name="survey_parcel_comparisons_reviewed",
+    )
+    reviewed_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        db_table = "records_surveyparcelcomparison"
+        ordering = ("-compared_at",)
+        indexes = [
+            models.Index(fields=("survey_plan", "-compared_at"), name="survey_compare_plan_date_idx"),
+            models.Index(fields=("parcel", "-compared_at"), name="survey_compare_parcel_date_idx"),
         ]

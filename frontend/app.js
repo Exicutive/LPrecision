@@ -1,5 +1,5 @@
-import { currentEndpoint, data, state } from "./js/data.js?v=20261216-estate-map";
-import { adminView } from "./js/views/admin.js?v=20261216-estate-map";
+import { currentEndpoint, data, state } from "./js/data.js?v=20261216-survey-comparison";
+import { adminView } from "./js/views/admin.js?v=20261216-survey-comparison";
 import { authView } from "./js/views/auth.js?v=20261214-auth-flow-diagnostics";
 import {
   allocationModal,
@@ -8,8 +8,9 @@ import {
   parcelModal,
   parcelBoundaryModal,
   parcelBoundaryHistoryModal,
+  surveyComparisonModal,
   propertySurveyPlanUploadModal,
-} from "./js/views/modals.js?v=20261216-estate-map";
+} from "./js/views/modals.js?v=20261216-survey-comparison";
 import { invitationView, userView } from "./js/views/property.js?v=20261214-company-invitation-session-fix";
 import { publicView } from "./js/views/public.js?v=20261214-hero-card-fit";
 
@@ -137,6 +138,7 @@ function clearSensitiveClientState() {
     selectedParcel: null, selectedEstateId: null, editingEstate: null, modal: null,
     estateMapData: null, estateMapSearch: "", estateMapAllocationStatus: "", estateMapBoundaryStatus: "",
     estateMapPropertyType: "", estateMapViewport: { scale: 1, x: 0, y: 0 }, selectedEstateMapParcelId: null,
+    surveyComparison: null,
     adminAuthorized: false, workspaceLoadError: "", latestCompanyAdminInvitation: null,
     invitationActionError: "", invitationActionLoading: false,
   });
@@ -584,6 +586,34 @@ async function loadBoundaryHistory() {
     const result = await recordsRequest(`companies/${state.activeCompanyId}/parcels/${state.selectedPassportParcelId}/boundary/history`);
     state.boundaryHistory = result.versions;
     state.modal = "boundary-history";
+    render();
+  } catch (error) { state.toast = error.message; render(); }
+}
+
+async function runSurveyComparison(surveyPlanId) {
+  const accuracy = window.prompt("Survey accuracy tolerance in metres (leave blank if unknown)", "");
+  if (accuracy === null) return;
+  const area = window.prompt("Area tolerance as a percentage (leave blank if unknown)", "");
+  if (area === null) return;
+  try {
+    const result = await recordsRequest(`companies/${state.activeCompanyId}/survey-plans/${surveyPlanId}/comparisons`, {
+      method: "POST", payload: { accuracy_tolerance_m: accuracy.trim(), area_tolerance_percent: area.trim() },
+    });
+    state.surveyComparison = result.comparison;
+    state.modal = "survey-comparison";
+    render();
+  } catch (error) { state.toast = error.message; render(); }
+}
+
+async function reviewSurveyComparison(decision) {
+  const notes = window.prompt("Review notes (required)");
+  if (!notes?.trim()) return;
+  try {
+    const result = await recordsRequest(`companies/${state.activeCompanyId}/survey-plans/${state.surveyComparison.survey_plan_id}/comparisons/${state.surveyComparison.id}/review`, {
+      method: "POST", payload: { decision, notes: notes.trim() },
+    });
+    state.surveyComparison = result.comparison;
+    state.toast = "Comparison decision recorded. Parcel geometry and allocation were not changed.";
     render();
   } catch (error) { state.toast = error.message; render(); }
 }
@@ -1054,6 +1084,7 @@ function render() {
   if (state.modal === "property-survey-upload") markup += propertySurveyPlanUploadModal();
   if (state.modal === "parcel-boundary") markup += parcelBoundaryModal();
   if (state.modal === "boundary-history") markup += parcelBoundaryHistoryModal();
+  if (state.modal === "survey-comparison") markup += surveyComparisonModal();
   if (state.modal === "boundary-guidance") markup += boundaryGuidanceModal();
   if (state.toast) markup += `<div class="toast">${state.toast}</div>`;
   app.innerHTML = markup;
@@ -1253,6 +1284,18 @@ function handle(action, event) {
     return;
   } else if (action === "view-boundary-history") {
     loadBoundaryHistory();
+    return;
+  } else if (action.startsWith("compare-survey-plan:")) {
+    runSurveyComparison(action.split(":")[1]);
+    return;
+  } else if (action === "accept-survey-comparison") {
+    reviewSurveyComparison("accepted");
+    return;
+  } else if (action === "refer-survey-comparison") {
+    reviewSurveyComparison("requires_surveyor_review");
+    return;
+  } else if (action === "reject-survey-comparison") {
+    reviewSurveyComparison("rejected");
     return;
   } else if (action.startsWith("upload-property-survey:")) {
     state.propertySurveyAllocationId = Number(action.split(":")[1]);
