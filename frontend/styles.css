@@ -24,6 +24,15 @@
     --shadow-raised: 0 20px 48px rgba(10, 62, 49, 0.13);
   }
 
+/* Public header must remain edge-to-edge across all breakpoints. */
+.site-nav {
+  width: 100%;
+  max-width: none;
+  margin-left: 0;
+  margin-right: 0;
+  box-sizing: border-box;
+}
+
   /* Public header: stretch edge-to-edge without changing its visual treatment. */
   .site-nav {
     box-sizing: border-box;
