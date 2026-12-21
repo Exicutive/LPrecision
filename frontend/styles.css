@@ -33,6 +33,27 @@
   box-sizing: border-box;
 }
 
+@media (max-width: 800px) {
+  .trust-panel {
+    min-width: 0;
+  }
+  .trust-grid {
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .trust-grid article {
+    min-width: 0;
+    min-height: 150px;
+    padding: 14px 12px;
+  }
+  .trust-grid span {
+    overflow-wrap: anywhere;
+  }
+}
+
   /* Public header: stretch edge-to-edge without changing its visual treatment. */
   .site-nav {
     box-sizing: border-box;
