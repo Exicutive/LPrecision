@@ -75,6 +75,7 @@ export const state = {
   estateMapViewport: { scale: 1, x: 0, y: 0 },
   selectedEstateMapParcelId: null,
   surveyComparison: null,
+  surveyCoordinatePlanId: null,
   propertySurveyAllocationId: null,
   propertyBoundaryAllocationId: null,
   boundaryGuidance: null,

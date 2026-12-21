@@ -24,6 +24,10 @@ class SurveyPlan(models.Model):
     class VerificationStatus(models.TextChoices):
         PENDING = "pending", "Pending Verification"
         UNDER_REVIEW = "under_review", "Under Review"
+        CONSISTENT = "consistent", "Consistent"
+        DISCREPANCY_FOUND = "discrepancy_found", "Discrepancy Found"
+        INSUFFICIENT_INFORMATION = "insufficient_information", "Insufficient Information"
+        REFERRED_TO_SURVEYOR = "referred_to_surveyor", "Referred to Surveyor"
         VERIFIED = "verified", "Verified"
         REJECTED = "rejected", "Rejected"
         DISPUTED = "disputed", "Disputed"
@@ -74,7 +78,7 @@ class SurveyPlan(models.Model):
     )
     uploaded_at = models.DateTimeField(auto_now_add=True)
     verification_status = models.CharField(
-        max_length=20,
+        max_length=32,
         choices=VerificationStatus.choices,
         default=VerificationStatus.PENDING,
     )
@@ -143,7 +147,7 @@ class SurveyPlanVerificationEvent(models.Model):
         related_name="survey_plan_verification_events",
     )
     previous_status = models.CharField(max_length=20, blank=True)
-    new_status = models.CharField(max_length=20, choices=SurveyPlan.VerificationStatus.choices)
+    new_status = models.CharField(max_length=32, choices=SurveyPlan.VerificationStatus.choices)
     notes = models.TextField(blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
@@ -153,6 +157,40 @@ class SurveyPlanVerificationEvent(models.Model):
         indexes = [
             models.Index(fields=("survey_plan", "-created_at"), name="survey_verify_plan_date_idx"),
         ]
+
+
+class SurveyPlanCoordinateSet(models.Model):
+    """A provenance-preserving coordinate set independently recorded for a survey plan."""
+
+    class Source(models.TextChoices):
+        MANUAL_TRANSCRIPTION = "manual_transcription", "Manually transcribed from survey plan"
+        SPATIAL_IMPORT = "spatial_import", "Spatial coordinate import"
+        INDEPENDENTLY_SUPPLIED = "independently_supplied", "Independently supplied"
+
+    class Independence(models.TextChoices):
+        UNKNOWN = "unknown", "Independence not established"
+        SAME_AS_PARCEL = "same_as_parcel", "Same source as parcel boundary"
+        INDEPENDENT = "independent", "Independent of parcel boundary"
+
+    survey_plan = models.ForeignKey(SurveyPlan, on_delete=models.PROTECT, related_name="coordinate_sets")
+    points = models.JSONField(default=list)
+    geometry = models.JSONField(default=dict)
+    coordinate_reference_system = models.CharField(max_length=150)
+    datum = models.CharField(max_length=100, blank=True)
+    source = models.CharField(max_length=32, choices=Source.choices)
+    source_document_version = models.CharField(max_length=64, blank=True)
+    independence = models.CharField(max_length=20, choices=Independence.choices, default=Independence.UNKNOWN)
+    notes = models.TextField(blank=True)
+    entered_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name="survey_coordinate_sets_entered",
+    )
+    entered_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = "records_surveyplancoordinateset"
+        ordering = ("-entered_at",)
+        indexes = [models.Index(fields=("survey_plan", "-entered_at"), name="survey_coord_plan_date_idx")]
 
 
 class SurveyParcelComparison(models.Model):
@@ -166,6 +204,8 @@ class SurveyParcelComparison(models.Model):
         MISSING_INFORMATION = "missing_information", "Missing comparison information"
         CRS_MISMATCH = "crs_mismatch", "CRS mismatch"
         INVALID_GEOMETRY = "invalid_geometry", "Invalid geometry"
+        BEACON_MISMATCH = "beacon_mismatch", "Beacon mismatch"
+        INSUFFICIENT_EVIDENCE = "insufficient_evidence", "Insufficient evidence"
         REQUIRES_SURVEYOR_REVIEW = "requires_surveyor_review", "Requires surveyor review"
 
     class Decision(models.TextChoices):
@@ -175,11 +215,15 @@ class SurveyParcelComparison(models.Model):
         REJECTED = "rejected", "Rejected"
 
     survey_plan = models.ForeignKey(SurveyPlan, on_delete=models.PROTECT, related_name="parcel_comparisons")
+    survey_coordinate_set = models.ForeignKey(
+        SurveyPlanCoordinateSet, on_delete=models.PROTECT, null=True, blank=True, related_name="comparisons"
+    )
     parcel = models.ForeignKey(Parcel, on_delete=models.PROTECT, related_name="survey_comparisons")
     survey_plan_version = models.CharField(max_length=100)
     parcel_geometry_version = models.PositiveIntegerField(default=0)
     compared_at = models.DateTimeField(auto_now_add=True)
     parameters = models.JSONField(default=dict)
+    coordinate_provenance = models.JSONField(default=dict)
     results = models.JSONField(default=dict)
     result_status = models.CharField(max_length=32, choices=ResultStatus.choices)
     decision = models.CharField(max_length=32, choices=Decision.choices, default=Decision.PENDING)

@@ -109,7 +109,9 @@ def _parcel_source(parcel):
     return parcel.boundary_coordinates
 
 
-def _survey_source(plan):
+def _survey_source(plan, coordinate_set=None):
+    if coordinate_set is not None:
+        return coordinate_set.points
     return getattr(plan, "survey_boundary_points", None) or plan.submitted_boundary_coordinates
 
 
@@ -117,19 +119,20 @@ def _result(status, warnings, measurements=None, **extra):
     return {"status": status, "warnings": warnings, "measurements": measurements or {}, **extra}
 
 
-def compare_survey_plan(plan, *, accuracy_tolerance_m=None, area_tolerance_percent=None):
+def compare_survey_plan(plan, *, coordinate_set=None, accuracy_tolerance_m=None, area_tolerance_percent=None):
     """Return structured comparison output without mutating parcel or allocation data."""
     parcel = plan.parcel
     if not parcel:
         return _result(SurveyParcelComparison.ResultStatus.MISSING_INFORMATION, ["The survey plan is not associated with a parcel."])
     if parcel.boundary_status != Parcel.BoundaryStatus.VERIFIED and parcel.boundary_verification_status != "verified":
         return _result(SurveyParcelComparison.ResultStatus.MISSING_INFORMATION, ["The associated parcel does not have an approved boundary for comparison."])
-    if not _survey_source(plan):
+    if not _survey_source(plan, coordinate_set):
         return _result(SurveyParcelComparison.ResultStatus.MISSING_INFORMATION, ["The survey plan has no submitted boundary coordinates. Uploaded documents are not automatically extracted."])
-    if not plan.coordinate_reference_system or not parcel.boundary_coordinate_reference_system:
+    survey_crs_value = coordinate_set.coordinate_reference_system if coordinate_set else plan.coordinate_reference_system
+    if not survey_crs_value or not parcel.boundary_coordinate_reference_system:
         return _result(SurveyParcelComparison.ResultStatus.MISSING_INFORMATION, ["Both the survey plan and parcel require a declared CRS before comparison."])
     try:
-        survey_crs = normalise_crs(plan.coordinate_reference_system)
+        survey_crs = normalise_crs(survey_crs_value)
         parcel_crs = normalise_crs(parcel.boundary_coordinate_reference_system)
     except BoundaryValidationError as error:
         return _result(SurveyParcelComparison.ResultStatus.CRS_MISMATCH, [str(error)])
@@ -138,7 +141,7 @@ def compare_survey_plan(plan, *, accuracy_tolerance_m=None, area_tolerance_perce
             f"Survey plan CRS ({survey_crs}) and parcel CRS ({parcel_crs}) differ. No reliable transformation service is configured.",
         ], survey_crs=survey_crs, parcel_crs=parcel_crs)
     try:
-        survey, survey_points = _canonical_points(_survey_source(plan), survey_crs)
+        survey, survey_points = _canonical_points(_survey_source(plan, coordinate_set), survey_crs)
         registered, parcel_points = _canonical_points(_parcel_source(parcel), parcel_crs)
     except SurveyComparisonError as error:
         return _result(SurveyParcelComparison.ResultStatus.INVALID_GEOMETRY, [str(error)], survey_crs=survey_crs, parcel_crs=parcel_crs)
@@ -152,6 +155,7 @@ def compare_survey_plan(plan, *, accuracy_tolerance_m=None, area_tolerance_perce
     registered_distances = [_point_distance_m(parcel_points[index], parcel_points[(index + 1) % len(parcel_points)], survey_crs) for index in range(len(parcel_points))]
     bearings = [_bearing_degrees(survey_points[index], survey_points[(index + 1) % len(survey_points)]) for index in range(len(survey_points))]
     registered_bearings = [_bearing_degrees(parcel_points[index], parcel_points[(index + 1) % len(parcel_points)]) for index in range(len(parcel_points))]
+    warnings = list(survey["warnings"]) + list(registered["warnings"])
     measurements = {
         "survey_area_sqm": round(survey_area, 4), "parcel_area_sqm": round(parcel_area, 4),
         "area_difference_sqm": round(area_difference, 4), "area_difference_percent": round(area_percent, 4) if area_percent is not None else None,
@@ -164,17 +168,36 @@ def compare_survey_plan(plan, *, accuracy_tolerance_m=None, area_tolerance_perce
         "survey_beacon_identifiers": [point["point_id"] for point in survey["points"]],
         "parcel_beacon_identifiers": [point["point_id"] for point in registered["points"]],
     }
+    survey_identifiers = [point["point_id"] for point in survey["points"]]
+    parcel_identifiers = [point["point_id"] for point in registered["points"]]
+    measurements["survey_beacon_identifiers"] = survey_identifiers
+    measurements["parcel_beacon_identifiers"] = parcel_identifiers
+    beacon_mismatch = set(survey_identifiers) != set(parcel_identifiers) and not (set(survey_identifiers) <= {str(index) for index in range(1, len(survey_identifiers) + 1)})
+    if beacon_mismatch:
+        warnings.append("Survey beacon identifiers differ from the registered parcel identifiers.")
     if len(survey_points) != len(parcel_points):
         warnings.append("The survey and parcel have different point counts; side-distance and bearing comparison needs surveyor review.")
     elif len(survey_points) > 1:
         measurements["maximum_side_distance_difference_m"] = round(max(abs(first - second) for first, second in zip(distances, registered_distances)), 4)
         measurements["maximum_bearing_difference_degrees"] = round(max(_bearing_difference(first, second) for first, second in zip(bearings, registered_bearings)), 4)
-    warnings = list(survey["warnings"]) + list(registered["warnings"])
     if plan.stated_area is not None:
         stated_sqm = float(plan.stated_area) * {"sqm": 1, "ha": 10_000, "acres": 4046.8564224, "sqft": 0.09290304}.get(plan.area_unit, 1)
         measurements["stated_area_sqm"] = round(stated_sqm, 4)
         measurements["stated_vs_survey_area_difference_sqm"] = round(abs(stated_sqm - survey_area), 4)
-    if accuracy_tolerance_m is None or area_tolerance_percent is None:
+    provenance = {
+        "coordinate_set_id": getattr(coordinate_set, "pk", None),
+        "source": getattr(coordinate_set, "source", "legacy_submission"),
+        "source_document_version": getattr(coordinate_set, "source_document_version", plan.checksum or None),
+        "independence": getattr(coordinate_set, "independence", "unknown"),
+        "parcel_boundary_method": getattr(parcel, "boundary_registration_method", "") or None,
+    }
+    if provenance["independence"] == "same_as_parcel":
+        warnings.append("The survey coordinates are identified as the same source as the parcel boundary; this cannot establish an independent match.")
+        status = SurveyParcelComparison.ResultStatus.INSUFFICIENT_EVIDENCE
+    elif provenance["independence"] == "unknown":
+        warnings.append("The independence of this coordinate source has not been established; a consistent result is not an independent verification.")
+        status = SurveyParcelComparison.ResultStatus.REQUIRES_SURVEYOR_REVIEW
+    elif accuracy_tolerance_m is None or area_tolerance_percent is None:
         warnings.append("Survey accuracy and area tolerances were not supplied; the result requires surveyor review.")
         status = SurveyParcelComparison.ResultStatus.REQUIRES_SURVEYOR_REVIEW
     elif not intersects:
@@ -186,6 +209,8 @@ def compare_survey_plan(plan, *, accuracy_tolerance_m=None, area_tolerance_perce
     elif area_percent is not None and area_percent > area_tolerance_percent:
         warnings.append("Area difference exceeds the supplied area tolerance.")
         status = SurveyParcelComparison.ResultStatus.AREA_DISCREPANCY
+    elif beacon_mismatch:
+        status = SurveyParcelComparison.ResultStatus.BEACON_MISMATCH
     elif not all(_point_in_polygon(point, parcel_points) for point in survey_points) and not all(_point_in_polygon(point, survey_points) for point in parcel_points) and hausdorff > 0.001:
         warnings.append("The polygons partly intersect but neither contains the other; review for a possible overlap.")
         status = SurveyParcelComparison.ResultStatus.POSSIBLE_OVERLAP
@@ -193,4 +218,4 @@ def compare_survey_plan(plan, *, accuracy_tolerance_m=None, area_tolerance_perce
         status = SurveyParcelComparison.ResultStatus.CONSISTENT
     return _result(status, warnings, measurements, survey_crs=survey_crs, parcel_crs=parcel_crs,
                    survey_geometry=survey["geometry"], parcel_geometry=registered["geometry"],
-                   survey_points=survey["points"], parcel_points=registered["points"])
+                   survey_points=survey["points"], parcel_points=registered["points"], coordinate_provenance=provenance)

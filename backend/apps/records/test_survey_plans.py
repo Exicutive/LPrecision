@@ -121,7 +121,7 @@ class SurveyPlanWorkflowTests(TestCase):
         compared = self.client.post(endpoint, data=json.dumps({"accuracy_tolerance_m": 1, "area_tolerance_percent": 1}), content_type="application/json")
         self.assertEqual(compared.status_code, 201, compared.content)
         result = compared.json()["comparison"]
-        self.assertEqual(result["result_status"], "consistent")
+        self.assertEqual(result["result_status"], "requires_surveyor_review")
         self.parcel.refresh_from_db()
         self.assertEqual(self.parcel.boundary_geometry_version, 1)
         review = self.client.post(
@@ -140,9 +140,17 @@ class SurveyPlanWorkflowTests(TestCase):
                 ],
             }), content_type="application/json",
         )
-        self.assertEqual(transcribed.status_code, 200, transcribed.content)
+        self.assertEqual(transcribed.status_code, 201, transcribed.content)
         self.assertEqual(transcribed.json()["survey_plan"]["coordinate_reference_system"], "EPSG:26331")
         self.assertEqual(len(transcribed.json()["survey_plan"]["survey_boundary_points"]), 3)
+        self.assertEqual(transcribed.json()["coordinate_set"]["source"], "manual_transcription")
+        manual = self.client.post(
+            f"/api/records/companies/{self.company.pk}/survey-plans/{plan.pk}/manual-review/",
+            data=json.dumps({"status": "insufficient_information", "notes": "Document checked; no independently usable coordinates."}),
+            content_type="application/json",
+        )
+        self.assertEqual(manual.status_code, 200, manual.content)
+        self.assertEqual(manual.json()["survey_plan"]["verification_status"], "insufficient_information")
         self.assertEqual(self.recipient_client.get(endpoint).status_code, 403)
 
     def track_uploaded_file(self, response):

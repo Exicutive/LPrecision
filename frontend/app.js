@@ -1,5 +1,5 @@
-import { currentEndpoint, data, state } from "./js/data.js?v=20261216-survey-comparison";
-import { adminView } from "./js/views/admin.js?v=20261216-survey-comparison";
+import { currentEndpoint, data, state } from "./js/data.js?v=20261216-survey-provenance";
+import { adminView } from "./js/views/admin.js?v=20261216-survey-provenance";
 import { authView } from "./js/views/auth.js?v=20261214-auth-flow-diagnostics";
 import {
   allocationModal,
@@ -9,8 +9,9 @@ import {
   parcelBoundaryModal,
   parcelBoundaryHistoryModal,
   surveyComparisonModal,
+  surveyCoordinatesModal,
   propertySurveyPlanUploadModal,
-} from "./js/views/modals.js?v=20261216-survey-comparison";
+} from "./js/views/modals.js?v=20261216-survey-provenance";
 import { invitationView, userView } from "./js/views/property.js?v=20261214-company-invitation-session-fix";
 import { publicView } from "./js/views/public.js?v=20261214-hero-card-fit";
 
@@ -139,6 +140,7 @@ function clearSensitiveClientState() {
     estateMapData: null, estateMapSearch: "", estateMapAllocationStatus: "", estateMapBoundaryStatus: "",
     estateMapPropertyType: "", estateMapViewport: { scale: 1, x: 0, y: 0 }, selectedEstateMapParcelId: null,
     surveyComparison: null,
+    surveyCoordinatePlanId: null,
     adminAuthorized: false, workspaceLoadError: "", latestCompanyAdminInvitation: null,
     invitationActionError: "", invitationActionLoading: false,
   });
@@ -618,6 +620,42 @@ async function reviewSurveyComparison(decision) {
   } catch (error) { state.toast = error.message; render(); }
 }
 
+async function saveSurveyCoordinates(form) {
+  const errorMessage = form.querySelector(".form-error");
+  const submitButton = form.querySelector('[type="submit"]');
+  errorMessage.hidden = true;
+  submitButton.disabled = true;
+  try {
+    const values = new FormData(form);
+    let points;
+    try { points = JSON.parse(values.get("points")); } catch { throw new Error("Coordinate points must be valid JSON."); }
+    await recordsRequest(`companies/${state.activeCompanyId}/survey-plans/${state.surveyCoordinatePlanId}/coordinates`, {
+      method: "POST", payload: {
+        points, source: values.get("source"), independence: values.get("independence"),
+        coordinate_reference_system: values.get("coordinate_reference_system"), datum: values.get("datum"), notes: values.get("notes"),
+      },
+    });
+    state.modal = null;
+    state.toast = "Survey coordinate set saved with its provenance. It does not change the parcel boundary.";
+    await loadCompanyPropertyPassport(state.selectedPassportParcelId);
+  } catch (error) {
+    errorMessage.textContent = error.message;
+    errorMessage.hidden = false;
+  } finally { if (submitButton.isConnected) submitButton.disabled = false; }
+}
+
+async function recordManualSurveyReview(surveyPlanId) {
+  const status = window.prompt("Manual document review status: under_review, insufficient_information, referred_to_surveyor, or rejected", "insufficient_information");
+  if (!status) return;
+  const notes = window.prompt("Manual review notes (required)");
+  if (!notes?.trim()) return;
+  try {
+    await recordsRequest(`companies/${state.activeCompanyId}/survey-plans/${surveyPlanId}/manual-review`, { method: "POST", payload: { status: status.trim(), notes: notes.trim() } });
+    state.toast = "Manual document review recorded. No geometry was inferred.";
+    await loadCompanyPropertyPassport(state.selectedPassportParcelId);
+  } catch (error) { state.toast = error.message; render(); }
+}
+
 async function uploadPropertySurveyPlan(form) {
   const errorMessage = form.querySelector(".form-error");
   const submitButton = form.querySelector('[type="submit"]');
@@ -1085,6 +1123,7 @@ function render() {
   if (state.modal === "parcel-boundary") markup += parcelBoundaryModal();
   if (state.modal === "boundary-history") markup += parcelBoundaryHistoryModal();
   if (state.modal === "survey-comparison") markup += surveyComparisonModal();
+  if (state.modal === "survey-coordinates") markup += surveyCoordinatesModal();
   if (state.modal === "boundary-guidance") markup += boundaryGuidanceModal();
   if (state.toast) markup += `<div class="toast">${state.toast}</div>`;
   app.innerHTML = markup;
@@ -1137,6 +1176,8 @@ function bind() {
   });
   const parcelBoundaryForm = app.querySelector("#parcel-boundary-form");
   if (parcelBoundaryForm) parcelBoundaryForm.addEventListener("submit", (event) => { event.preventDefault(); submitParcelBoundary(parcelBoundaryForm); });
+  const surveyCoordinatesForm = app.querySelector("#survey-coordinates-form");
+  if (surveyCoordinatesForm) surveyCoordinatesForm.addEventListener("submit", (event) => { event.preventDefault(); saveSurveyCoordinates(surveyCoordinatesForm); });
   const companyInfoForm = app.querySelector("#company-info-form");
   if (companyInfoForm) companyInfoForm.addEventListener("submit", (event) => {
     event.preventDefault();
@@ -1287,6 +1328,12 @@ function handle(action, event) {
     return;
   } else if (action.startsWith("compare-survey-plan:")) {
     runSurveyComparison(action.split(":")[1]);
+    return;
+  } else if (action.startsWith("record-survey-coordinates:")) {
+    state.surveyCoordinatePlanId = action.split(":")[1];
+    state.modal = "survey-coordinates";
+  } else if (action.startsWith("manual-survey-review:")) {
+    recordManualSurveyReview(action.split(":")[1]);
     return;
   } else if (action === "accept-survey-comparison") {
     reviewSurveyComparison("accepted");

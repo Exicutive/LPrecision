@@ -29,7 +29,7 @@ from apps.master_layouts.models import (
 )
 from apps.parcels.models import Parcel
 from apps.platform_admin.models import PlatformAuditEvent, PlatformSetting
-from apps.survey_plans.models import SurveyPlan, SurveyParcelComparison
+from apps.survey_plans.models import SurveyPlan, SurveyParcelComparison, SurveyPlanCoordinateSet
 from apps.allocations.services import (
     create_allocation_invitation,
     schedule_allocation_invitation_delivery,
@@ -46,6 +46,7 @@ from apps.master_layouts.services import (
 from apps.survey_plans.services import (
     SurveyPlanUploadError,
     create_survey_plan,
+    record_verification_change,
 )
 from apps.survey_plans.comparison import compare_survey_plan
 from apps.parcels.boundary_services import BoundaryValidationError, validate_boundary_points
@@ -60,16 +61,29 @@ def _comparison_data(comparison):
         "id": comparison.pk,
         "survey_plan_id": str(comparison.survey_plan_id),
         "parcel_id": comparison.parcel_id,
+        "survey_coordinate_set_id": comparison.survey_coordinate_set_id,
         "survey_plan_version": comparison.survey_plan_version,
         "parcel_geometry_version": comparison.parcel_geometry_version,
         "compared_at": comparison.compared_at.isoformat(),
         "parameters": comparison.parameters,
+        "coordinate_provenance": comparison.coordinate_provenance,
         "result_status": comparison.result_status,
         "results": comparison.results,
         "decision": comparison.decision,
         "notes": comparison.notes or None,
         "reviewed_by": (comparison.reviewed_by.get_full_name() or comparison.reviewed_by.username) if comparison.reviewed_by_id else None,
         "reviewed_at": comparison.reviewed_at.isoformat() if comparison.reviewed_at else None,
+    }
+
+
+def _coordinate_set_data(coordinate_set):
+    return {
+        "id": coordinate_set.pk, "points": coordinate_set.points, "geometry": coordinate_set.geometry,
+        "coordinate_reference_system": coordinate_set.coordinate_reference_system, "datum": coordinate_set.datum or None,
+        "source": coordinate_set.source, "source_document_version": coordinate_set.source_document_version or None,
+        "independence": coordinate_set.independence, "notes": coordinate_set.notes or None,
+        "entered_by": (coordinate_set.entered_by.get_full_name() or coordinate_set.entered_by.username) if coordinate_set.entered_by_id else None,
+        "entered_at": coordinate_set.entered_at.isoformat(),
     }
 
 
@@ -91,7 +105,8 @@ def company_survey_plan_comparisons(request, company_id, survey_plan_id):
         return error
     if request.method == "GET":
         comparisons = plan.parcel_comparisons.select_related("reviewed_by")
-        return JsonResponse({"comparisons": [_comparison_data(item) for item in comparisons]})
+        coordinate_sets = plan.coordinate_sets.select_related("entered_by")
+        return JsonResponse({"comparisons": [_comparison_data(item) for item in comparisons], "coordinate_sets": [_coordinate_set_data(item) for item in coordinate_sets]})
     payload = _payload(request)
     if payload is None:
         return JsonResponse({"detail": "Send a valid JSON request."}, status=400)
@@ -111,16 +126,25 @@ def company_survey_plan_comparisons(request, company_id, survey_plan_id):
         area_tolerance_percent = optional_tolerance("area_tolerance_percent")
     except ValueError as validation_error:
         return JsonResponse({"detail": str(validation_error)}, status=400)
-    results = compare_survey_plan(
-        plan, accuracy_tolerance_m=accuracy_tolerance_m, area_tolerance_percent=area_tolerance_percent,
-    )
+    coordinate_set = None
+    coordinate_set_id = payload.get("coordinate_set_id")
+    if coordinate_set_id not in (None, ""):
+        try:
+            coordinate_set = plan.coordinate_sets.get(pk=int(coordinate_set_id))
+        except (TypeError, ValueError, SurveyPlanCoordinateSet.DoesNotExist):
+            return JsonResponse({"detail": "Choose a valid coordinate set belonging to this survey plan."}, status=400)
+    else:
+        coordinate_set = plan.coordinate_sets.order_by("-entered_at", "-pk").first()
+    results = compare_survey_plan(plan, coordinate_set=coordinate_set, accuracy_tolerance_m=accuracy_tolerance_m, area_tolerance_percent=area_tolerance_percent)
     if not plan.parcel_id:
         return JsonResponse({"detail": "The survey plan must be associated with a parcel before it can be compared."}, status=400)
     comparison = SurveyParcelComparison.objects.create(
         survey_plan=plan, parcel=plan.parcel,
+        survey_coordinate_set=coordinate_set,
         survey_plan_version=plan.checksum or plan.updated_at.isoformat(),
         parcel_geometry_version=plan.parcel.boundary_geometry_version,
         parameters={"accuracy_tolerance_m": accuracy_tolerance_m, "area_tolerance_percent": area_tolerance_percent},
+        coordinate_provenance=results.get("coordinate_provenance", {}),
         results=results, result_status=results["status"],
     )
     log_event(actor=request.user, action="survey_plan.parcel_compared", company=membership.company, details={
@@ -173,6 +197,20 @@ def company_survey_plan_coordinates(request, company_id, survey_plan_id):
         result = validate_boundary_points(payload.get("points"), crs_value, payload.get("datum") or plan.datum)
     except BoundaryValidationError as validation_error:
         return JsonResponse({"detail": str(validation_error)}, status=400)
+    source = str(payload.get("source") or SurveyPlanCoordinateSet.Source.MANUAL_TRANSCRIPTION)
+    independence = str(payload.get("independence") or SurveyPlanCoordinateSet.Independence.UNKNOWN)
+    if source not in SurveyPlanCoordinateSet.Source.values or independence not in SurveyPlanCoordinateSet.Independence.values:
+        return JsonResponse({"detail": "Choose valid coordinate provenance values."}, status=400)
+    notes = str(payload.get("notes") or "").strip()
+    if len(notes) > 4000:
+        return JsonResponse({"detail": "Coordinate notes must be 4,000 characters or fewer."}, status=400)
+    coordinate_set = SurveyPlanCoordinateSet.objects.create(
+        survey_plan=plan, points=result["points"], geometry=result["geometry"],
+        coordinate_reference_system=result["crs"], datum=result["datum"], source=source,
+        source_document_version=str(payload.get("source_document_version") or plan.checksum or "")[:64],
+        independence=independence, notes=notes, entered_by=request.user,
+    )
+    # Retained solely as a backwards-compatible current-coordinate projection.
     plan.survey_boundary_points = result["points"]
     plan.coordinate_reference_system = result["crs"]
     plan.datum = result["datum"]
@@ -180,6 +218,30 @@ def company_survey_plan_coordinates(request, company_id, survey_plan_id):
     log_event(actor=request.user, action="survey_plan.coordinates_transcribed", company=membership.company, details={
         "survey_plan_id": str(plan.pk), "parcel_id": plan.parcel_id, "point_count": len(result["points"]), "crs": result["crs"],
     })
+    return JsonResponse({"survey_plan": _survey_plan_data(plan), "coordinate_set": _coordinate_set_data(coordinate_set)}, status=201)
+
+
+@require_POST
+@login_required
+def company_survey_plan_manual_review(request, company_id, survey_plan_id):
+    """Record a document-only review when machine-readable coordinates are absent."""
+    _membership, plan, error = _company_plan(request, company_id, survey_plan_id)
+    if error:
+        return error
+    payload = _payload(request)
+    if payload is None:
+        return JsonResponse({"detail": "Send a valid JSON request."}, status=400)
+    status = str(payload.get("status") or "")
+    allowed = {
+        SurveyPlan.VerificationStatus.UNDER_REVIEW, SurveyPlan.VerificationStatus.INSUFFICIENT_INFORMATION,
+        SurveyPlan.VerificationStatus.REFERRED_TO_SURVEYOR, SurveyPlan.VerificationStatus.REJECTED,
+    }
+    if status not in allowed:
+        return JsonResponse({"detail": "Choose a valid manual-review status."}, status=400)
+    notes = str(payload.get("notes") or "").strip()
+    if not notes or len(notes) > 4000:
+        return JsonResponse({"detail": "Provide manual review notes of up to 4,000 characters."}, status=400)
+    plan = record_verification_change(plan=plan, status=status, notes=notes, actor=request.user)
     return JsonResponse({"survey_plan": _survey_plan_data(plan)})
 
 
