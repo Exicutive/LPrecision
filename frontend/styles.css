@@ -54,6 +54,49 @@
   }
 }
 
+/* Public footer: stretch across the viewport while keeping its content spaced. */
+.site-footer {
+  width: 100%;
+  max-width: none;
+  box-sizing: border-box;
+  margin-left: 0;
+  margin-right: 0;
+  padding-left: 48px;
+  padding-right: 48px;
+}
+
+@media (max-width: 800px) {
+  .site-footer {
+    width: 100%;
+    max-width: none;
+    margin: 0;
+    padding: 32px 20px calc(32px + env(safe-area-inset-bottom));
+  }
+  .site-footer-main {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 28px;
+  }
+  .site-footer-nav {
+    width: 100%;
+    max-width: none;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 20px;
+  }
+  .site-footer-nav > div {
+    min-width: 0;
+  }
+  .site-footer-bottom {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 10px 16px;
+  }
+  .site-footer-bottom span:nth-child(2) {
+    grid-column: 1;
+  }
+  .site-footer-bottom a {
+    grid-column: 2;
+  }
+}
+
   /* Public header: stretch edge-to-edge without changing its visual treatment. */
   .site-nav {
     box-sizing: border-box;
