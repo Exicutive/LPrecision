@@ -4521,7 +4521,7 @@
     }
   }
 
-/* Keep landing feature cards readable at tablet and phone widths. */
+/* Keep landing feature cards readable at tablet and compact desktop widths. */
 @media (min-width: 1121px) {
   .tl-landing .tl-feature-grid > .tl-feature-company {
     grid-column: span 3;
@@ -4536,7 +4536,7 @@
   }
 }
 
-@media (max-width: 900px) {
+@media (max-width: 1120px) {
   .tl-landing .tl-feature-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
