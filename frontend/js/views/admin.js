@@ -1,6 +1,6 @@
-import { data, state } from "../data.js?v=20261216-survey-provenance";
+import { data, state } from "../data.js?v=20261230-auth-session-hardening";
 import { brand, button, parcelSvg, status, uiIcon } from "../components.js?v=20261026";
-import { authView } from "./auth.js?v=20261214-auth-flow-diagnostics";
+import { authView } from "./auth.js?v=20261230-auth-session-hardening";
 
 const platformNavigation = [["overview", "dashboard", "Platform overview"], ["companies", "estate", "Companies"], ["audit", "records", "Audit events"], ["settings", "settings", "Platform settings"]];
 const companyNavigation = [["overview", "dashboard", "Company overview"], ["estates", "estate", "Estates"], ["parcels", "parcel", "Parcels"], ["allocations", "allocation", "Allocations"], ["boundary-issues", "shield", "Boundary Issues"], ["settings", "settings", "Company settings"]];

@@ -4534,3 +4534,137 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+.auth-session-page {
+  min-height: 100vh;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  color: var(--ink);
+  background: #f3f7f3;
+}
+
+.auth-session-loading {
+  width: min(100%, 460px);
+  padding: 36px 28px;
+  border: 1px solid #dce7df;
+  border-radius: 14px;
+  background: #fff;
+  box-shadow: var(--shadow);
+  text-align: center;
+}
+
+.auth-session-loading h1 {
+  margin: 14px 0 5px;
+  font-size: 19px;
+}
+
+.auth-session-loading p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.auth-session-spinner {
+  display: inline-block;
+  width: 28px;
+  height: 28px;
+  border: 3px solid #d8e9df;
+  border-top-color: #10715d;
+  border-radius: 50%;
+  animation: auth-session-spin .8s linear infinite;
+}
+
+@keyframes auth-session-spin {
+  to { transform: rotate(360deg); }
+}
+
+.sign-out-modal {
+  width: min(100%, 470px);
+  padding: 30px;
+}
+
+.sign-out-mark {
+  display: grid;
+  width: 42px;
+  height: 42px;
+  margin-bottom: 18px;
+  place-items: center;
+  border-radius: 11px;
+  color: #0c4a3e;
+  background: #e9f4e8;
+}
+
+.sign-out-mark .ui-icon {
+  width: 22px;
+  height: 22px;
+}
+
+.sign-out-modal > .eyebrow {
+  margin: 0 0 8px;
+  color: #10715d;
+}
+
+.sign-out-modal h2 {
+  margin: 0;
+  color: #17231f;
+  font-size: 22px;
+  line-height: 1.25;
+}
+
+.sign-out-modal #sign-out-description {
+  margin: 11px 0 0;
+  color: #65736d;
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.sign-out-error {
+  margin: 16px 0 0;
+}
+
+.sign-out-actions {
+  justify-content: flex-end;
+  margin-top: 24px;
+}
+
+.sign-out-actions button:disabled {
+  cursor: wait;
+  opacity: .65;
+}
+
+.sign-out-modal:focus {
+  outline: none;
+}
+
+.sign-out-modal :focus-visible {
+  outline: 3px solid #80bda1;
+  outline-offset: 3px;
+}
+
+@media (max-width: 520px) {
+  .sign-out-backdrop {
+    align-items: end;
+    padding: 12px;
+  }
+
+  .sign-out-modal {
+    padding: 24px 20px;
+    border-radius: 16px 16px 12px 12px;
+  }
+
+  .sign-out-modal h2 {
+    font-size: 20px;
+  }
+
+  .sign-out-actions {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .auth-session-spinner {
+    animation-duration: 1.8s;
+  }
+}

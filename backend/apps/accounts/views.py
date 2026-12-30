@@ -265,12 +265,31 @@ def current_user(request):
 
 @require_POST
 def sign_out(request):
+	# Django flushes the server-side session store here, invalidating the
+	# session id for every tab. Explicit cookie deletion keeps the browser's
+	# cookie attributes aligned with the settings used when it was created.
 	logout(request)
 	response = JsonResponse({'detail': 'Signed out.'})
-	response.delete_cookie(
+	response.set_cookie(
+		settings.SESSION_COOKIE_NAME,
+		'',
+		max_age=0,
+		expires='Thu, 01 Jan 1970 00:00:00 GMT',
+		path=settings.SESSION_COOKIE_PATH,
+		domain=settings.SESSION_COOKIE_DOMAIN,
+		secure=settings.SESSION_COOKIE_SECURE,
+		httponly=settings.SESSION_COOKIE_HTTPONLY,
+		samesite=settings.SESSION_COOKIE_SAMESITE,
+	)
+	response.set_cookie(
 		settings.CSRF_COOKIE_NAME,
+		'',
+		max_age=0,
+		expires='Thu, 01 Jan 1970 00:00:00 GMT',
 		path=settings.CSRF_COOKIE_PATH,
 		domain=settings.CSRF_COOKIE_DOMAIN,
+		secure=settings.CSRF_COOKIE_SECURE,
+		httponly=settings.CSRF_COOKIE_HTTPONLY,
 		samesite=settings.CSRF_COOKIE_SAMESITE,
 	)
 	response['Clear-Site-Data'] = '"cache"'

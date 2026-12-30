@@ -122,16 +122,20 @@ CSRF_TRUSTED_ORIGINS = list(dict.fromkeys(
     ) + automatic_csrf_origins
 ))
 
-# Session and CSRF cookies are never available to JavaScript. The CSRF cookie
-# remains readable by the frontend because it is a double-submit token, not an
-# authentication credential.
+# Authentication uses Django's server-side database sessions. The session
+# identifier is HttpOnly. Only the separate CSRF double-submit token is read by
+# the same-origin frontend; it is not an authentication credential.
+SESSION_ENGINE = 'django.contrib.sessions.backends.db'
 SESSION_COOKIE_HTTPONLY = True
 SESSION_COOKIE_SECURE = not DEBUG
 SESSION_COOKIE_SAMESITE = 'Lax'
+SESSION_COOKIE_PATH = '/'
 SESSION_COOKIE_AGE = int(os.environ.get('TERRALEDGER_SESSION_AGE_SECONDS', '28800'))
 SESSION_EXPIRE_AT_BROWSER_CLOSE = True
 CSRF_COOKIE_SECURE = not DEBUG
 CSRF_COOKIE_SAMESITE = 'Lax'
+CSRF_COOKIE_PATH = '/'
+CSRF_COOKIE_HTTPONLY = False
 
 # These settings are effective only outside local DEBUG mode, allowing HTTP
 # development while making secure transport the production default.

@@ -1,9 +1,13 @@
 import json
+from datetime import timedelta
 from urllib.parse import parse_qs, urlparse
 
+from django.conf import settings
 from django.contrib.auth import get_user_model
+from django.contrib.sessions.models import Session
 from django.core import mail
 from django.test import Client, TestCase, override_settings
+from django.utils import timezone
 from .models import VerifiedEmail
 
 
@@ -78,6 +82,98 @@ class AccountApiTests(TestCase):
 		self.assertEqual(signed_out['Cache-Control'], 'no-store, max-age=0, private')
 		self.assertEqual(signed_out['Clear-Site-Data'], '"cache"')
 		self.assertEqual(self.client.get('/api/accounts/me/').status_code, 401)
+
+	def test_inactive_account_cannot_sign_in(self):
+		user = get_user_model().objects.create_user(
+			username='inactive@example.com',
+			email='inactive@example.com',
+			password='A-strong-password-42!',
+		)
+		user.is_active = False
+		user.save(update_fields=('is_active',))
+
+		response = self.post_json(
+			'/api/accounts/login/',
+			{'email': 'inactive@example.com', 'password': 'A-strong-password-42!'},
+		)
+
+		self.assertEqual(response.status_code, 401)
+		self.assertEqual(response.json()['detail'], 'Email or password is incorrect.')
+		self.assertEqual(self.client.get('/api/accounts/me/').status_code, 401)
+
+	@override_settings(SESSION_COOKIE_SECURE=True, SESSION_COOKIE_SAMESITE='Strict')
+	def test_session_cookie_is_http_only_and_session_survives_api_refresh(self):
+		get_user_model().objects.create_user(
+			username='session@example.com',
+			email='session@example.com',
+			password='A-strong-password-42!',
+		)
+		response = self.post_json(
+			'/api/accounts/login/',
+			{'email': 'session@example.com', 'password': 'A-strong-password-42!'},
+		)
+
+		self.assertEqual(response.status_code, 200)
+		cookie = response.cookies[settings.SESSION_COOKIE_NAME]
+		self.assertTrue(cookie['httponly'])
+		self.assertTrue(cookie['secure'])
+		self.assertEqual(cookie['samesite'], 'Strict')
+		self.assertEqual(self.client.get('/api/accounts/me/').status_code, 200)
+
+	@override_settings(
+		SESSION_COOKIE_SECURE=True,
+		SESSION_COOKIE_SAMESITE='Strict',
+		CSRF_COOKIE_SECURE=True,
+		CSRF_COOKIE_SAMESITE='Strict',
+	)
+	def test_logout_revokes_the_server_session_for_other_tabs_and_is_idempotent(self):
+		user = get_user_model().objects.create_user(
+			username='logout@example.com',
+			email='logout@example.com',
+			password='A-strong-password-42!',
+		)
+		self.client.force_login(user)
+		session_key = self.client.cookies[settings.SESSION_COOKIE_NAME].value
+		other_tab = Client()
+		other_tab.cookies[settings.SESSION_COOKIE_NAME] = session_key
+		self.assertEqual(other_tab.get('/api/accounts/me/').status_code, 200)
+		self.assertTrue(Session.objects.filter(session_key=session_key).exists())
+
+		signed_out = self.post_json('/api/accounts/logout/', {})
+		self.assertEqual(signed_out.status_code, 200)
+		session_cookie = signed_out.cookies[settings.SESSION_COOKIE_NAME]
+		self.assertEqual(session_cookie.value, '')
+		self.assertTrue(session_cookie['secure'])
+		self.assertTrue(session_cookie['httponly'])
+		self.assertEqual(session_cookie['samesite'], 'Strict')
+		self.assertEqual(session_cookie['path'], '/')
+		self.assertFalse(Session.objects.filter(session_key=session_key).exists())
+		self.assertEqual(self.client.get('/api/accounts/me/').status_code, 401)
+		self.assertEqual(other_tab.get('/api/accounts/me/').status_code, 401)
+
+		csrf_response = self.client.get('/api/accounts/csrf/')
+		self.headers['HTTP_X_CSRFTOKEN'] = csrf_response.cookies['csrftoken'].value
+		repeated = self.post_json('/api/accounts/logout/', {})
+		self.assertEqual(repeated.status_code, 200)
+		self.assertEqual(repeated.json()['detail'], 'Signed out.')
+
+	def test_expired_session_cannot_restore_authentication(self):
+		user = get_user_model().objects.create_user(
+			username='expired@example.com',
+			email='expired@example.com',
+			password='A-strong-password-42!',
+		)
+		self.client.force_login(user)
+		session_key = self.client.cookies[settings.SESSION_COOKIE_NAME].value
+		Session.objects.filter(session_key=session_key).update(
+			expire_date=timezone.now() - timedelta(seconds=1),
+		)
+
+		me_response = self.client.get('/api/accounts/me/')
+		records_response = self.client.get('/api/records/my-property/')
+		self.assertEqual(me_response.status_code, 401)
+		self.assertEqual(records_response.status_code, 401)
+		self.assertEqual(records_response.json()['detail'], 'Sign in is required.')
 
 	@override_settings(
 		LOGIN_ATTEMPT_LIMIT=2,
@@ -261,7 +357,12 @@ class AccountApiTests(TestCase):
 				response = request(path)
 			else:
 				response = request(path, data='{}', content_type='application/json')
-			self.assertEqual(response.status_code, 302)
+			self.assertEqual(response.status_code, 401)
+			self.assertEqual(response.json()['detail'], 'Sign in is required.')
+
+		protected_records = unauthenticated.get('/api/records/my-property/')
+		self.assertEqual(protected_records.status_code, 401)
+		self.assertEqual(protected_records.json()['detail'], 'Sign in is required.')
 
 	def test_password_change_checks_current_password_and_keeps_session(self):
 		user = get_user_model().objects.create_user(
@@ -328,4 +429,5 @@ class AccountApiTests(TestCase):
 
 	def test_resident_notification_preferences_require_authentication(self):
 		response = Client().get('/api/accounts/notification-preferences/')
-		self.assertEqual(response.status_code, 302)
+		self.assertEqual(response.status_code, 401)
+		self.assertEqual(response.json()['detail'], 'Sign in is required.')

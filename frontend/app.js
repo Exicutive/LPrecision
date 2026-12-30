@@ -1,6 +1,6 @@
-import { currentEndpoint, data, state } from "./js/data.js?v=20261216-survey-provenance";
-import { adminView } from "./js/views/admin.js?v=20261216-survey-provenance";
-import { authView } from "./js/views/auth.js?v=20261214-auth-flow-diagnostics";
+import { currentEndpoint, data, state } from "./js/data.js?v=20261230-auth-session-hardening";
+import { adminView } from "./js/views/admin.js?v=20261230-auth-session-hardening";
+import { authView } from "./js/views/auth.js?v=20261230-auth-session-hardening";
 import {
   allocationModal,
   boundaryGuidanceModal,
@@ -13,8 +13,9 @@ import {
   boundaryIssueReportModal,
   boundaryIssueDetailModal,
   propertySurveyPlanUploadModal,
-} from "./js/views/modals.js?v=20261216-survey-provenance";
-import { invitationView, userView } from "./js/views/property.js?v=20261214-company-invitation-session-fix";
+  signOutConfirmationModal,
+} from "./js/views/modals.js?v=20261230-auth-session-hardening";
+import { invitationView, userView } from "./js/views/property.js?v=20261230-auth-session-hardening";
 import { publicView } from "./js/views/public.js?v=20261230-desktop-feature-grid";
 
 const app = document.querySelector("#app");
@@ -22,6 +23,31 @@ const apiBase = `${window.location.origin}/api`;
 const accountApi = `${apiBase}/accounts`;
 const recordsApi = `${apiBase}/records`;
 let boundaryGuidanceWatchId = null;
+let authGeneration = 0;
+let sessionInvalidationStarted = false;
+let authenticationRequestInFlight = false;
+let authChannel = null;
+try {
+  if ("BroadcastChannel" in window) authChannel = new BroadcastChannel("terraledger-auth");
+} catch {
+  authChannel = null;
+}
+
+const protectedAccountEndpoints = new Set([
+  "me",
+  "profile",
+  "notification-preferences",
+  "email-change",
+  "password-change",
+]);
+const publicAccountEndpoints = new Set([
+  "csrf",
+  "login",
+  "register",
+  "password-reset",
+  "email-change/confirm",
+  "logout",
+]);
 
 function pointInsidePolygon([longitude, latitude], polygon) {
   let inside = false;
@@ -105,6 +131,7 @@ async function getCsrfToken() {
 }
 
 async function accountRequest(path, { method = "GET", payload } = {}) {
+  const authGenerationAtRequest = authGeneration;
   const headers = { Accept: "application/json" };
   if (payload !== undefined) {
     headers["Content-Type"] = "application/json";
@@ -117,10 +144,33 @@ async function accountRequest(path, { method = "GET", payload } = {}) {
     credentials: "include",
     body: payload === undefined ? undefined : JSON.stringify(payload),
   });
-  const result = await response.json().catch(() => ({}));
+  const endpoint = path.split("?", 1)[0];
+  const isJson = (response.headers.get("content-type") || "").toLowerCase().includes("application/json");
+  const result = isJson ? await response.json().catch(() => ({})) : {};
+  if (!isJson) {
+    const sessionEnded = protectedAccountEndpoints.has(endpoint)
+      && (response.redirected || response.ok || response.status === 401);
+    const error = new Error(sessionEnded
+      ? "Your TerraLedger session has ended. Sign in again to continue."
+      : "The account service returned an unexpected response. Try again.");
+    error.status = sessionEnded ? 401 : response.status;
+    if (sessionEnded && state.authStatus === "authenticated") {
+      invalidateFrontendSession({ broadcast: true });
+    }
+    throw error;
+  }
+  if (authGenerationAtRequest !== authGeneration && !publicAccountEndpoints.has(endpoint)) {
+    throw new Error("Your TerraLedger session has ended. Sign in again to continue.");
+  }
   if (!response.ok) {
-    const error = new Error(result.detail || "The account request failed.");
+    const sessionEnded = response.status === 401 && protectedAccountEndpoints.has(endpoint);
+    const error = new Error(sessionEnded
+      ? "Your TerraLedger session has ended. Sign in again to continue."
+      : result.detail || "The account request failed.");
     error.status = response.status;
+    if (sessionEnded && state.authStatus === "authenticated") {
+      invalidateFrontendSession({ broadcast: true });
+    }
     throw error;
   }
   return result;
@@ -133,6 +183,7 @@ function clearSensitiveClientState() {
     settings: {}, companySettings: null, notificationPreferences: {}, boundaryIssues: [],
   });
   Object.assign(state, {
+    authStatus: "unauthenticated",
     user: null, adminRole: null, activeCompanyId: null, propertyAllocations: [],
     residentNotificationPreferences: {}, residentMapScale: 1,
     propertyAllocation: null, propertyDetail: null, selectedAllocationId: null,
@@ -148,34 +199,121 @@ function clearSensitiveClientState() {
     boundaryIssueHistory: [], recipientBoundaryIssues: [],
     adminAuthorized: false, workspaceLoadError: "", latestCompanyAdminInvitation: null,
     invitationActionError: "", invitationActionLoading: false,
+    modal: null, signOutInProgress: false, signOutError: "", signOutIntent: "manual", toast: "",
   });
 }
 
-async function signOut({ invitationMode } = {}) {
-  await accountRequest("logout", { method: "POST", payload: {} });
+function notifyOtherTabsSessionEnded() {
+  const message = { type: "signed-out", timestamp: Date.now() };
+  try {
+    authChannel?.postMessage(message);
+  } catch {
+    // The local storage event below is the supported fallback.
+  }
+  try {
+    window.localStorage.setItem("terraledger:auth-event", JSON.stringify(message));
+  } catch {
+    // Private browsing or storage policy can block this; backend sessions still revoke access.
+  }
+}
+
+function invalidateFrontendSession({
+  broadcast = false,
+  status = "session-expired",
+  message = "Your session has ended. Sign in again to continue.",
+} = {}) {
+  if (sessionInvalidationStarted) return;
+  sessionInvalidationStarted = true;
+  authGeneration += 1;
   clearSensitiveClientState();
-  const hasInvitation = state.allocationInvitationToken || state.companyAdminInvitationToken;
-  state.view = hasInvitation && !invitationMode ? "invite" : "auth";
-  state.authMode = invitationMode || "signin";
-  window.history.replaceState({}, "", window.location.pathname + window.location.search);
+  state.authStatus = status;
+  state.view = currentEndpoint === "public"
+    ? "public"
+    : state.companyAdminInvitationToken || state.allocationInvitationToken
+      ? "invite"
+      : "auth";
+  state.authMode = "signin";
+  state.toast = currentEndpoint === "public" ? "" : message;
+  if (broadcast) notifyOtherTabsSessionEnded();
   render();
 }
 
-async function signOutForInvitation() {
-  state.invitationActionError = "";
-  state.invitationActionLoading = true;
+function acceptAuthenticatedUser(user) {
+  authGeneration += 1;
+  sessionInvalidationStarted = false;
+  state.authStatus = "authenticated";
+  state.user = user;
+}
+
+async function signOut({ invitationMode } = {}) {
+  const hasInvitation = Boolean(
+    state.allocationInvitationToken || state.companyAdminInvitationToken,
+  );
+  await accountRequest("logout", { method: "POST", payload: {} });
+  authGeneration += 1;
+  sessionInvalidationStarted = true;
+  clearSensitiveClientState();
+  state.authStatus = "unauthenticated";
+  state.view = hasInvitation && !invitationMode ? "invite" : "auth";
+  state.authMode = invitationMode || "signin";
+  state.signOutInProgress = false;
+  state.signOutError = "";
+  state.signOutIntent = "manual";
+  notifyOtherTabsSessionEnded();
+  window.history.replaceState(
+    {},
+    "",
+    hasInvitation ? window.location.pathname + window.location.search : window.location.pathname,
+  );
+  render();
+}
+
+function requestSignOut(intent = "manual") {
+  if (state.signOutInProgress) return;
+  state.signOutIntent = intent;
+  state.signOutError = "";
+  state.modal = "sign-out-confirmation";
+  render();
+  app.querySelector("#sign-out-cancel")?.focus({ preventScroll: true });
+}
+
+function cancelSignOut() {
+  if (state.signOutInProgress) return;
+  const intent = state.signOutIntent;
+  state.modal = null;
+  state.signOutIntent = "manual";
+  state.signOutError = "";
+  render();
+  const selector = intent === "allocation-invitation"
+    ? '[data-action="allocation-signout"]'
+    : intent === "company-invitation"
+      ? '[data-action="company-admin-signout"]'
+      : '[data-action="logout"], [data-action="workspace-auth"]';
+  app.querySelector(selector)?.focus({ preventScroll: true });
+}
+
+async function confirmSignOut() {
+  if (state.signOutInProgress) return;
+  const invitationMode = state.signOutIntent.endsWith("invitation") ? "signup" : undefined;
+  state.signOutInProgress = true;
+  state.signOutError = "";
   render();
   try {
-    await signOut({ invitationMode: "signup" });
+    await signOut({ invitationMode });
   } catch (error) {
-    state.invitationActionLoading = false;
-    state.invitationActionError = error.message || "Could not sign out. Refresh the page and try again.";
-    state.view = "invite";
+    try {
+      await accountRequest("me");
+    } catch (verificationError) {
+      if (verificationError.status === 401) return;
+    }
+    state.signOutInProgress = false;
+    state.signOutError = error.message || "Could not sign out. Check your connection and try again.";
     render();
   }
 }
 
 async function recordsRequest(path, { method = "GET", payload, formData } = {}) {
+  const authGenerationAtRequest = authGeneration;
   const [route, query] = path.split("?", 2);
   const requestUrl = `${recordsApi}/${route.replace(/\/$/, "")}/${query === undefined ? "" : `?${query}`}`;
   const headers = { Accept: "application/json" };
@@ -189,10 +327,28 @@ async function recordsRequest(path, { method = "GET", payload, formData } = {}) 
     credentials: "include",
     body: formData === undefined ? (payload === undefined ? undefined : JSON.stringify(payload)) : formData,
   });
-  const result = await response.json().catch(() => ({}));
+  const isJson = (response.headers.get("content-type") || "").toLowerCase().includes("application/json");
+  const result = isJson ? await response.json().catch(() => ({})) : {};
+  if (!isJson) {
+    const sessionEnded = state.authStatus === "authenticated"
+      && (response.redirected || response.ok || response.status === 401);
+    const error = new Error(sessionEnded
+      ? "Your TerraLedger session has ended. Sign in again to continue."
+      : "The records service returned an unexpected response. Try again.");
+    error.status = sessionEnded ? 401 : response.status;
+    if (sessionEnded) invalidateFrontendSession({ broadcast: true });
+    throw error;
+  }
+  if (authGenerationAtRequest !== authGeneration) {
+    throw new Error("Your TerraLedger session has ended. Sign in again to continue.");
+  }
   if (!response.ok) {
-    const error = new Error(result.detail || "Could not load records.");
+    const sessionEnded = response.status === 401 && state.authStatus === "authenticated";
+    const error = new Error(sessionEnded
+      ? "Your TerraLedger session has ended. Sign in again to continue."
+      : result.detail || "Could not load records.");
     error.status = response.status;
+    if (sessionEnded) invalidateFrontendSession({ broadcast: true });
     throw error;
   }
   return result;
@@ -266,7 +422,7 @@ async function completeCompanyAdminInvitation(payload) {
     method: "POST",
     payload: { token: state.companyAdminInvitationToken, ...payload },
   });
-  state.user = (await accountRequest("me")).user;
+  acceptAuthenticatedUser((await accountRequest("me")).user);
   state.companyAdminInvitation = result.company;
   state.companyAdminInvitationToken = null;
   state.invitationAccepted = true;
@@ -293,7 +449,7 @@ async function completeAllocationInvitation(payload = {}) {
     method: "POST",
     payload: { token: state.allocationInvitationToken, ...payload },
   });
-  state.user = (await accountRequest("me")).user;
+  acceptAuthenticatedUser((await accountRequest("me")).user);
   state.allocationInvitationToken = null;
   state.invitationError = "";
   state.propertyDetail = null;
@@ -400,6 +556,8 @@ async function loadAdminRecords(companyId = state.activeCompanyId) {
 
 async function openAdminWorkspace(user) {
   state.user = user;
+  state.authStatus = "authenticated";
+  sessionInvalidationStarted = false;
   state.adminAuthorized = Boolean(
     user.is_platform_admin || user.company_admin_companies?.length,
   );
@@ -1033,6 +1191,8 @@ async function changeEstateStatus(estateId, status) {
 }
 
 async function submitAuthentication(form) {
+  if (authenticationRequestInFlight) return;
+  authenticationRequestInFlight = true;
   const errorMessage = form.querySelector("#auth-error");
   const submitButton = form.querySelector('[type="submit"]');
   const values = new FormData(form);
@@ -1060,11 +1220,14 @@ async function submitAuthentication(form) {
       });
       return;
     }
-    const result = await accountRequest(isSignUp ? "register" : "login", {
+    await accountRequest(isSignUp ? "register" : "login", {
       method: "POST",
       payload,
     });
-    state.user = result.user;
+    authGeneration += 1;
+    sessionInvalidationStarted = false;
+    const { user } = await accountRequest("me");
+    acceptAuthenticatedUser(user);
     if (state.allocationInvitationToken) {
       await completeAllocationInvitation({});
       return;
@@ -1074,7 +1237,7 @@ async function submitAuthentication(form) {
       return;
     }
     if (currentEndpoint === "admin") {
-      await openAdminWorkspace(result.user);
+      await openAdminWorkspace(user);
       return;
     }
     await loadRecords();
@@ -1085,6 +1248,7 @@ async function submitAuthentication(form) {
     errorMessage.textContent = error.message;
     errorMessage.hidden = false;
   } finally {
+    authenticationRequestInFlight = false;
     if (submitButton.isConnected) submitButton.disabled = false;
   }
 }
@@ -1188,7 +1352,15 @@ function navigateTo(endpoint) {
   window.location.assign(endpointUrl(endpoint));
 }
 
+function sessionInitializingView() {
+  return `<main class="auth-session-page"><section class="auth-session-loading" role="status" aria-live="polite"><span class="auth-session-spinner" aria-hidden="true"></span><h1>Checking your TerraLedger session</h1><p>Confirming your account access before opening the dashboard.</p></section></main>`;
+}
+
 function render() {
+  if (currentEndpoint !== "public" && state.authStatus === "initializing") {
+    app.innerHTML = sessionInitializingView();
+    return;
+  }
   let markup =
     state.view === "public"
       ? publicView()
@@ -1211,6 +1383,7 @@ function render() {
   if (state.modal === "boundary-issue-report") markup += boundaryIssueReportModal();
   if (state.modal === "boundary-issue-detail") markup += boundaryIssueDetailModal();
   if (state.modal === "boundary-guidance") markup += boundaryGuidanceModal();
+  if (state.modal === "sign-out-confirmation") markup += signOutConfirmationModal();
   if (state.toast) markup += `<div class="toast">${state.toast}</div>`;
   app.innerHTML = markup;
   bind();
@@ -1222,6 +1395,43 @@ function bind() {
   app.querySelectorAll("[data-action]").forEach((element) => {
     element.addEventListener("click", (event) => handle(element.dataset.action, event));
   });
+  const signOutDialog = app.querySelector("#sign-out-dialog");
+  if (signOutDialog) {
+    const focusTarget = state.signOutInProgress
+      ? signOutDialog
+      : signOutDialog.querySelector("#sign-out-cancel");
+    focusTarget?.focus({ preventScroll: true });
+    signOutDialog.addEventListener("keydown", (event) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        if (!state.signOutInProgress) cancelSignOut();
+        return;
+      }
+      if (event.key !== "Tab") return;
+      if (state.signOutInProgress) {
+        event.preventDefault();
+        return;
+      }
+      const controls = [...signOutDialog.querySelectorAll("button:not([disabled])")];
+      if (!controls.length) {
+        event.preventDefault();
+        signOutDialog.focus();
+        return;
+      }
+      const first = controls[0];
+      const last = controls[controls.length - 1];
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    });
+    app.querySelector(".sign-out-backdrop")?.addEventListener("click", (event) => {
+      if (event.target === event.currentTarget && !state.signOutInProgress) cancelSignOut();
+    });
+  }
   app.querySelectorAll(".tl-nav-links a").forEach((link) => {
     link.addEventListener("click", () => {
       state.publicMenuOpen = false;
@@ -1374,7 +1584,13 @@ function bind() {
 
 function handle(action, event) {
   const [kind, value] = action.split(":");
-  if (action === "toggle-public-menu") {
+  if (action === "cancel-sign-out") {
+    cancelSignOut();
+    return;
+  } else if (action === "confirm-sign-out") {
+    confirmSignOut();
+    return;
+  } else if (action === "toggle-public-menu") {
     state.publicMenuOpen = !state.publicMenuOpen;
     render();
     return;
@@ -1388,13 +1604,14 @@ function handle(action, event) {
     navigateTo("property");
     return;
   } else if (action === "workspace-auth") {
-    signOut().catch(() => {
-      clearSensitiveClientState();
+    if (state.user) {
+      requestSignOut("manual");
+    } else {
+      state.authStatus = "unauthenticated";
       state.view = "auth";
       state.authMode = "signin";
-      state.toast = "Your session could not be closed automatically. Please sign in with the account that has workspace access.";
       render();
-    });
+    }
     return;
   } else if (action === "retry-workspace-load") {
     loadAdminRecords()
@@ -1512,10 +1729,10 @@ function handle(action, event) {
     acceptCompanyAdminInvitationForSignedInUser();
     return;
   } else if (action === "allocation-signout") {
-    signOutForInvitation();
+    requestSignOut("allocation-invitation");
     return;
   } else if (action === "company-admin-signout") {
-    signOutForInvitation();
+    requestSignOut("company-invitation");
     return;
   } else if (action === "register-company") {
     state.modal = "register-company";
@@ -1585,11 +1802,7 @@ function handle(action, event) {
       });
     return;
   } else if (action === "logout") {
-    signOut()
-      .catch(() => {
-        state.toast = "Could not sign out. Check that the backend is running.";
-        render();
-      });
+    requestSignOut("manual");
     return;
   } else if (kind === "auth-mode") {
     state.authMode = value;
@@ -1649,6 +1862,24 @@ function filterParcels() {
   });
 }
 
+function handleCrossTabSessionEnd(message) {
+  if (message?.type !== "signed-out" || state.authStatus !== "authenticated") return;
+  invalidateFrontendSession({
+    status: "session-expired",
+    message: "Your TerraLedger session ended in another tab. Sign in again to continue.",
+  });
+}
+
+authChannel?.addEventListener("message", (event) => handleCrossTabSessionEnd(event.data));
+window.addEventListener("storage", (event) => {
+  if (event.key !== "terraledger:auth-event" || !event.newValue) return;
+  try {
+    handleCrossTabSessionEnd(JSON.parse(event.newValue));
+  } catch {
+    // Ignore malformed, non-auth storage events.
+  }
+});
+
 render();
 
 window.addEventListener("scroll", () => {
@@ -1658,7 +1889,7 @@ window.addEventListener("scroll", () => {
 if (currentEndpoint === "property") {
   accountRequest("me")
     .then(async ({ user }) => {
-      state.user = user;
+      acceptAuthenticatedUser(user);
       if (state.companyAdminInvitationToken) {
         await loadCompanyAdminInvitation();
         state.view = "invite";
@@ -1676,6 +1907,7 @@ if (currentEndpoint === "property") {
       render();
     })
     .catch((error) => {
+      state.authStatus = error.status === 401 ? "unauthenticated" : "unavailable";
       if (state.companyAdminInvitationToken) {
         loadCompanyAdminInvitation().then(() => {
           if (!state.invitationError) {
@@ -1723,8 +1955,12 @@ if (currentEndpoint === "admin") {
       });
   }
   accountRequest("me")
-    .then(({ user }) => openAdminWorkspace(user))
+    .then(({ user }) => {
+      acceptAuthenticatedUser(user);
+      return openAdminWorkspace(user);
+    })
     .catch((error) => {
+      state.authStatus = error.status === 401 ? "unauthenticated" : "unavailable";
       if (error.status !== 401) {
         state.toast = `Could not check your workspace session: ${error.message}`;
       }

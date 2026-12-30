@@ -23,6 +23,7 @@ export const currentEndpoint = window.location.pathname.includes("/workspace/")
 const requestedAuthMode = new URLSearchParams(window.location.search).get("auth");
 
 export const state = {
+  authStatus: currentEndpoint === "public" ? "unauthenticated" : "initializing",
   view:
     currentEndpoint === "admin"
       ? "auth"
@@ -51,6 +52,9 @@ export const state = {
   publicMenuOpen: false,
   passwordResetNotice: "",
   modal: null,
+  signOutIntent: "manual",
+  signOutInProgress: false,
+  signOutError: "",
   invitationCompanyId: null,
   latestCompanyAdminInvitation: null,
   companyAdminInvitationToken: new URLSearchParams(window.location.search).get("company_admin_invitation"),

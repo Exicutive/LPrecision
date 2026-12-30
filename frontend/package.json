@@ -6,7 +6,8 @@
   "scripts": {
     "start": "npm run build:css && python -m http.server 8080 --directory .",
     "build:css": "tailwindcss -i ./styles.css -o ./dist/tailwind.css --minify",
-    "dev:css": "tailwindcss -i ./styles.css -o ./dist/tailwind.css --watch"
+    "dev:css": "tailwindcss -i ./styles.css -o ./dist/tailwind.css --watch",
+    "test": "node --test tests/auth-session.test.mjs"
   },
   "devDependencies": {
     "tailwindcss": "^3.4.17"

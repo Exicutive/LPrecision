@@ -1,4 +1,4 @@
-import { data, state } from "../data.js?v=20261214-auth-flow-diagnostics";
+import { data, state } from "../data.js?v=20261230-auth-session-hardening";
 import { button, uiIcon } from "../components.js?v=20261026";
 
 const recordsApi = `${window.location.origin}/api/records`;
@@ -15,6 +15,11 @@ export function allocationModal() {
     ? `<div class="invitation-note">${uiIcon("parcel")} No available parcel yet.</div>`
     : `<div class="field"><label for="allocation-parcel">Available parcel</label><select id="allocation-parcel" name="parcel_id" required><option value="">Select a parcel</option>${options}</select></div><div class="field"><label for="allocation-name">Recipient full name</label><input id="allocation-name" name="full_name" autocomplete="name" required maxlength="200" /></div><div class="field"><label for="allocation-email">Recipient email</label><input id="allocation-email" name="email" type="email" autocomplete="email" required maxlength="150" /></div><div class="field"><label for="allocation-reference">Allocation reference <span class="muted">(optional)</span></label><input id="allocation-reference" name="reference" maxlength="50" placeholder="Generated if left blank" /></div><p class="muted">The recipient must sign up or sign in with this email address. A failed email does not undo the allocation; you can resend the invitation from the allocation list.</p><p class="form-error" hidden></p><div class="form-actions"><button class="button secondary" type="button" data-action="close-modal">Cancel</button><button class="button primary" type="submit">Create allocation</button></div>`;
   return `<div class="modal-backdrop"><section class="modal" role="dialog" aria-modal="true" aria-labelledby="allocation-title"><header class="modal-header"><div><p class="eyebrow">Allocation workflow</p><h2 id="allocation-title">Allocate an approved parcel</h2></div><button class="close" aria-label="Close" data-action="close-modal">×</button></header><form id="allocation-form" class="modal-form">${emptyState}</form></section></div>`;
+}
+
+export function signOutConfirmationModal() {
+  const busy = state.signOutInProgress;
+  return `<div class="modal-backdrop sign-out-backdrop" data-sign-out-backdrop="true"><section class="modal workflow-modal sign-out-modal" id="sign-out-dialog" role="alertdialog" aria-modal="true" aria-labelledby="sign-out-title" aria-describedby="sign-out-description" tabindex="-1"><div class="sign-out-mark">${uiIcon("shield")}</div><p class="eyebrow">TerraLedger account</p><h2 id="sign-out-title">Are you sure you want to sign out?</h2><p id="sign-out-description">You will be signed out of your TerraLedger account and will need to sign in again to access your properties and dashboard.</p>${state.signOutError ? `<p class="form-error sign-out-error" role="alert">${escapeHtml(state.signOutError)}</p>` : ""}<div class="form-actions sign-out-actions"><button class="button secondary" id="sign-out-cancel" type="button" data-action="cancel-sign-out" ${busy ? "disabled" : ""}>Cancel</button><button class="button primary" type="button" data-action="confirm-sign-out" ${busy ? "disabled aria-disabled=\"true\"" : ""}>${busy ? "Signing out…" : "Yes, Sign Out"}</button></div></section></div>`;
 }
 
 export function parcelCreationModal() {
