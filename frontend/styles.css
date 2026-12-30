@@ -171,16 +171,13 @@
   .tl-features-heading h2 { max-width:690px; }
   .tl-features-heading > p:not(.tl-eyebrow) { max-width:450px; margin:0 0 4px; color:#61736a; font-size:12px; }
   .tl-demo-disclosure { grid-column:2; margin-top:12px; color:#78877c; font-size:9px; }
-  .tl-feature-grid { display:grid; grid-template-columns:repeat(12,minmax(0,1fr)); gap:13px; }
+  .tl-feature-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:13px; }
   .tl-feature-card { position:relative; min-width:0; min-height:310px; overflow:hidden; display:flex; flex-direction:column; justify-content:space-between; border:1px solid #dfe8dc; border-radius:8px; background:#fcfcf7; }
   .tl-feature-copy { position:relative; z-index:2; padding:22px 23px 5px; }
   .tl-feature-index { color:#0d806b; font-size:9px; font-weight:850; letter-spacing:.1em; }
   .tl-feature-copy h3 { max-width:360px; margin:9px 0 6px; color:#193c30; font-size:18px; font-weight:680; letter-spacing:-.045em; }
   .tl-feature-copy p { max-width:390px; margin:0; color:#6f7e75; font-size:10px; line-height:1.65; }
-  .tl-feature-company,.tl-feature-parcel { grid-column:span 4; }
-  .tl-feature-passport,.tl-feature-survey { grid-column:span 8; }
-  .tl-feature-map,.tl-feature-verify { grid-column:span 7; }
-  .tl-feature-guidance,.tl-feature-history { grid-column:span 5; }
+  .tl-feature-grid > .tl-feature-card { grid-column:auto; }
   .tl-feature-map,.tl-feature-passport { min-height:420px; }
   .tl-feature-survey,.tl-feature-guidance,.tl-feature-history,.tl-feature-verify { min-height:350px; }
   .tl-feature-company,.tl-feature-parcel { min-height:350px; }
@@ -4522,30 +4519,14 @@
     }
   }
 
-/* Keep landing feature cards readable at tablet and compact desktop widths. */
-@media (min-width: 1121px) {
-  .tl-landing .tl-feature-grid > .tl-feature-company {
-    grid-column: span 3;
-  }
-
-  .tl-landing .tl-feature-grid > .tl-feature-passport {
-    grid-column: span 6;
-  }
-
-  .tl-landing .tl-feature-grid > .tl-feature-parcel {
-    grid-column: span 3;
-  }
+/* Keep every feature card readable at desktop and tablet widths. */
+.tl-landing .tl-feature-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 
-@media (max-width: 1120px) {
-  .tl-landing .tl-feature-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  .tl-landing .tl-feature-grid > .tl-feature-card {
-    grid-column: auto / span 1;
-    min-width: 0;
-  }
+.tl-landing .tl-feature-grid > .tl-feature-card {
+  grid-column: auto;
+  min-width: 0;
 }
 
 @media (max-width: 600px) {
