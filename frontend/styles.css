@@ -655,6 +655,7 @@
   }
 }
 
+
 /* Public footer: stretch across the viewport while keeping its content spaced. */
 .site-footer {
   width: 100%;
@@ -4516,3 +4517,21 @@
       }
     }
   }
+
+/* Keep landing feature cards readable at tablet and phone widths. */
+@media (max-width: 900px) {
+  .tl-landing .tl-feature-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .tl-landing .tl-feature-grid > .tl-feature-card {
+    grid-column: auto / span 1;
+    min-width: 0;
+  }
+}
+
+@media (max-width: 600px) {
+  .tl-landing .tl-feature-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
