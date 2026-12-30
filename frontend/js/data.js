@@ -11,6 +11,7 @@ export const data = {
   settings: {},
   companySettings: null,
   notificationPreferences: {},
+  boundaryIssues: [],
 };
 
 export const currentEndpoint = window.location.pathname.includes("/workspace/")
@@ -38,6 +39,7 @@ export const state = {
   propertyAllocations: [],
   propertyDetail: null,
   propertyPassport: null,
+  recipientBoundaryIssues: [],
   selectedPassportParcelId: null,
   selectedAllocationId: null,
   residentNotificationPreferences: {},

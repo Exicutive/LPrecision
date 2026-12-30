@@ -12,4 +12,5 @@ urlpatterns = [
     path("", include("apps.parcels.urls")),
     path("", include("apps.allocations.urls")),
     path("", include("apps.survey_plans.urls")),
+    path("", include("apps.boundary_issues.urls")),
 ]

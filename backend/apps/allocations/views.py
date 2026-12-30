@@ -112,9 +112,19 @@ def my_property(request):
         )
     )
     serialized = [_allocation_data(item, recipient_view=True) for item in allocations]
+    allocation_ids = [item.pk for item in allocations]
+    from apps.boundary_issues.models import BoundaryIssue
+    boundary_issues = BoundaryIssue.objects.filter(allocation_id__in=allocation_ids).select_related("parcel__estate")
     return JsonResponse({
         "allocations": serialized,
         "allocation": serialized[0] if serialized else None,
+        "boundary_issues": [{
+            "id": issue.pk, "reference": issue.reference, "allocation_id": issue.allocation_id,
+            "estate_name": issue.parcel.estate.name, "plot_number": issue.parcel.plot_number,
+            "category": issue.category, "status": issue.status,
+            "recipient_update": issue.recipient_update or None,
+            "submitted_at": issue.submitted_at.isoformat(), "updated_at": issue.updated_at.isoformat(),
+        } for issue in boundary_issues],
     })
 
 @require_GET

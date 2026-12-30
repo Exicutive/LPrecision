@@ -10,6 +10,8 @@ import {
   parcelBoundaryHistoryModal,
   surveyComparisonModal,
   surveyCoordinatesModal,
+  boundaryIssueReportModal,
+  boundaryIssueDetailModal,
   propertySurveyPlanUploadModal,
 } from "./js/views/modals.js?v=20261216-survey-provenance";
 import { invitationView, userView } from "./js/views/property.js?v=20261214-company-invitation-session-fix";
@@ -128,7 +130,7 @@ function clearSensitiveClientState() {
   Object.assign(data, {
     estates: [], parcels: [], allocations: [], companies: [], auditEvents: [],
     platformSummary: null, companySummary: null, estateOverview: null, estateDetail: null,
-    settings: {}, companySettings: null, notificationPreferences: {},
+    settings: {}, companySettings: null, notificationPreferences: {}, boundaryIssues: [],
   });
   Object.assign(state, {
     user: null, adminRole: null, activeCompanyId: null, propertyAllocations: [],
@@ -141,6 +143,9 @@ function clearSensitiveClientState() {
     estateMapPropertyType: "", estateMapViewport: { scale: 1, x: 0, y: 0 }, selectedEstateMapParcelId: null,
     surveyComparison: null,
     surveyCoordinatePlanId: null,
+    boundaryIssueAllocationId: null, boundaryIssueDetail: null, boundaryIssueBoundary: null,
+    boundaryIssueRelated: null, boundaryIssueSearch: "", boundaryIssueEstate: "", boundaryIssueCategory: "", boundaryIssueStatus: "",
+    boundaryIssueHistory: [], recipientBoundaryIssues: [],
     adminAuthorized: false, workspaceLoadError: "", latestCompanyAdminInvitation: null,
     invitationActionError: "", invitationActionLoading: false,
   });
@@ -202,6 +207,7 @@ async function loadRecords() {
         accountRequest("notification-preferences"),
       ]);
       state.propertyAllocations = property.allocations || (property.allocation ? [property.allocation] : []);
+      state.recipientBoundaryIssues = property.boundary_issues || [];
       state.propertyAllocation = property.allocation;
       state.residentNotificationPreferences = preferences.preferences;
       return;
@@ -218,6 +224,7 @@ async function loadRecords() {
     data.parcels = parcels.parcels;
     data.allocations = allocations.allocations;
     state.propertyAllocations = property.allocations || (property.allocation ? [property.allocation] : []);
+    state.recipientBoundaryIssues = property.boundary_issues || [];
     state.propertyAllocation = property.allocation;
   } finally {
     state.recordsLoading = false;
@@ -306,6 +313,8 @@ async function loadPropertyDetail(allocationId) {
     state.selectedAllocationId = Number(allocationId);
     state.propertyDetail = result.allocation;
     state.propertyPassport = result.passport;
+    state.recipientBoundaryIssues = result.allocation.status === "active"
+      ? (await recordsRequest(`my-property/${allocationId}/boundary-issues`)).issues : [];
     state.propertyTab = "overview";
     state.userPage = "allocation";
     state.view = "user";
@@ -363,13 +372,14 @@ async function loadAdminRecords(companyId = state.activeCompanyId) {
     state.adminRole = "company";
     state.activeCompanyId = company.id;
     const prefix = `companies/${company.id}`;
-    const [summary, estates, estateOverview, parcels, allocations, settings] = await Promise.all([
+    const [summary, estates, estateOverview, parcels, allocations, settings, boundaryIssues] = await Promise.all([
       recordsRequest(`${prefix}/dashboard`),
       recordsRequest(`${prefix}/estates`),
       recordsRequest(`${prefix}/estates/overview`),
       recordsRequest(`${prefix}/parcels`),
       recordsRequest(`${prefix}/allocations`),
       recordsRequest(`${prefix}/settings`),
+      recordsRequest(`${prefix}/boundary-issues`),
     ]);
     data.companySummary = summary;
     data.estates = estates.estates;
@@ -379,6 +389,7 @@ async function loadAdminRecords(companyId = state.activeCompanyId) {
     data.settings = settings.settings;
     data.companySettings = settings.company;
     data.notificationPreferences = settings.notification_preferences || {};
+    data.boundaryIssues = boundaryIssues.issues || [];
   } catch (error) {
     state.workspaceLoadError = error.message || "Workspace records could not be loaded.";
     throw error;
@@ -656,6 +667,79 @@ async function recordManualSurveyReview(surveyPlanId) {
   } catch (error) { state.toast = error.message; render(); }
 }
 
+function currentPositionOnce() {
+  return new Promise((resolve, reject) => {
+    if (!navigator.geolocation) { reject(new Error("This browser does not support location sharing.")); return; }
+    navigator.geolocation.getCurrentPosition(resolve, (error) => reject(new Error(error.message || "Your location could not be obtained.")), {
+      enableHighAccuracy: true, timeout: 15000, maximumAge: 0,
+    });
+  });
+}
+
+async function submitBoundaryIssue(form) {
+  const errorMessage = form.querySelector(".form-error");
+  const submitButton = form.querySelector('[type="submit"]');
+  errorMessage.hidden = true;
+  submitButton.disabled = true;
+  try {
+    const formData = new FormData(form);
+    if (formData.get("gps_permission") === "true") {
+      const position = await currentPositionOnce();
+      formData.set("gps_latitude", String(position.coords.latitude));
+      formData.set("gps_longitude", String(position.coords.longitude));
+      formData.set("gps_accuracy_m", String(position.coords.accuracy));
+    }
+    await recordsRequest(`my-property/${state.boundaryIssueAllocationId}/boundary-issues`, { method: "POST", formData });
+    state.modal = null;
+    state.toast = "Boundary issue submitted for company review. Your report did not change the registered boundary.";
+    await loadPropertyDetail(state.boundaryIssueAllocationId);
+  } catch (error) {
+    errorMessage.textContent = error.message || "The boundary issue could not be submitted.";
+    errorMessage.hidden = false;
+  } finally { if (submitButton.isConnected) submitButton.disabled = false; }
+}
+
+async function openBoundaryIssue(issueId) {
+  try {
+    const result = await recordsRequest(`companies/${state.activeCompanyId}/boundary-issues/${issueId}`);
+    state.boundaryIssueDetail = result.issue;
+    state.boundaryIssueBoundary = result.boundary;
+    state.boundaryIssueRelated = { surveyPlans: result.survey_plans || [], comparisons: result.comparisons || [] };
+    state.boundaryIssueHistory = result.boundary_history || [];
+    state.modal = "boundary-issue-detail";
+    render();
+  } catch (error) { state.toast = error.message; render(); }
+}
+
+async function reviewBoundaryIssue(nextStatus) {
+  const notes = window.prompt(`Review notes for ${nextStatus.replaceAll("_", " ")} (required)`);
+  if (!notes?.trim()) return;
+  const recipientUpdate = window.prompt("Message visible to the recipient (optional)", "");
+  if (recipientUpdate === null) return;
+  try {
+    const result = await recordsRequest(`companies/${state.activeCompanyId}/boundary-issues/${state.boundaryIssueDetail.id}/review`, {
+      method: "POST", payload: { status: nextStatus, notes: notes.trim(), recipient_update: recipientUpdate.trim() },
+    });
+    state.boundaryIssueDetail = result.issue;
+    state.toast = "Boundary issue review recorded. The registered boundary was not changed.";
+    await loadAdminRecords();
+    state.modal = "boundary-issue-detail";
+    render();
+  } catch (error) { state.toast = error.message; render(); }
+}
+
+async function respondToBoundaryIssue(issueId, allocationId) {
+  const response = window.prompt("Provide the additional information requested by the reviewer.");
+  if (!response?.trim()) return;
+  try {
+    await recordsRequest(`my-property/${allocationId}/boundary-issues/${issueId}/respond`, {
+      method: "POST", payload: { response: response.trim() },
+    });
+    state.toast = "Additional information sent to the company reviewer.";
+    await loadPropertyDetail(allocationId);
+  } catch (error) { state.toast = error.message; render(); }
+}
+
 async function uploadPropertySurveyPlan(form) {
   const errorMessage = form.querySelector(".form-error");
   const submitButton = form.querySelector('[type="submit"]');
@@ -851,7 +935,7 @@ async function saveNotificationPreferences(form) {
   const submitButton = form.querySelector('[type="submit"]');
   const values = new FormData(form);
   const notificationPreferences = Object.fromEntries(
-    ["property_allocation"].map((key) => [key, values.get(key) === "on"]),
+    ["property_allocation", "boundary_issue"].map((key) => [key, values.get(key) === "on"]),
   );
   errorMessage.hidden = true;
   submitButton.disabled = true;
@@ -1124,6 +1208,8 @@ function render() {
   if (state.modal === "boundary-history") markup += parcelBoundaryHistoryModal();
   if (state.modal === "survey-comparison") markup += surveyComparisonModal();
   if (state.modal === "survey-coordinates") markup += surveyCoordinatesModal();
+  if (state.modal === "boundary-issue-report") markup += boundaryIssueReportModal();
+  if (state.modal === "boundary-issue-detail") markup += boundaryIssueDetailModal();
   if (state.modal === "boundary-guidance") markup += boundaryGuidanceModal();
   if (state.toast) markup += `<div class="toast">${state.toast}</div>`;
   app.innerHTML = markup;
@@ -1178,6 +1264,8 @@ function bind() {
   if (parcelBoundaryForm) parcelBoundaryForm.addEventListener("submit", (event) => { event.preventDefault(); submitParcelBoundary(parcelBoundaryForm); });
   const surveyCoordinatesForm = app.querySelector("#survey-coordinates-form");
   if (surveyCoordinatesForm) surveyCoordinatesForm.addEventListener("submit", (event) => { event.preventDefault(); saveSurveyCoordinates(surveyCoordinatesForm); });
+  const boundaryIssueForm = app.querySelector("#boundary-issue-form");
+  if (boundaryIssueForm) boundaryIssueForm.addEventListener("submit", (event) => { event.preventDefault(); submitBoundaryIssue(boundaryIssueForm); });
   const companyInfoForm = app.querySelector("#company-info-form");
   if (companyInfoForm) companyInfoForm.addEventListener("submit", (event) => {
     event.preventDefault();
@@ -1211,6 +1299,14 @@ function bind() {
   if (estateSearch) estateSearch.addEventListener("input", () => { state.estateSearch = estateSearch.value; render(); });
   const estateStatus = app.querySelector("#estate-status");
   if (estateStatus) estateStatus.addEventListener("change", () => { state.estateStatusFilter = estateStatus.value; render(); });
+  const boundaryIssueSearch = app.querySelector("#boundary-issue-search");
+  if (boundaryIssueSearch) boundaryIssueSearch.addEventListener("input", () => { state.boundaryIssueSearch = boundaryIssueSearch.value; render(); });
+  const boundaryIssueEstate = app.querySelector("#boundary-issue-estate");
+  if (boundaryIssueEstate) boundaryIssueEstate.addEventListener("change", () => { state.boundaryIssueEstate = boundaryIssueEstate.value; render(); });
+  const boundaryIssueCategory = app.querySelector("#boundary-issue-category");
+  if (boundaryIssueCategory) boundaryIssueCategory.addEventListener("change", () => { state.boundaryIssueCategory = boundaryIssueCategory.value; render(); });
+  const boundaryIssueStatus = app.querySelector("#boundary-issue-status");
+  if (boundaryIssueStatus) boundaryIssueStatus.addEventListener("change", () => { state.boundaryIssueStatus = boundaryIssueStatus.value; render(); });
   const estateMapFilter = app.querySelector("#estate-map-filter-form");
   if (estateMapFilter) estateMapFilter.addEventListener("submit", (event) => {
     event.preventDefault();
@@ -1347,6 +1443,20 @@ function handle(action, event) {
   } else if (action.startsWith("upload-property-survey:")) {
     state.propertySurveyAllocationId = Number(action.split(":")[1]);
     state.modal = "property-survey-upload";
+  } else if (action.startsWith("report-boundary-issue:")) {
+    state.boundaryIssueAllocationId = Number(action.split(":")[1]);
+    state.boundaryIssueGpsError = "";
+    state.modal = "boundary-issue-report";
+  } else if (action.startsWith("view-boundary-issue:")) {
+    openBoundaryIssue(action.split(":")[1]);
+    return;
+  } else if (action.startsWith("review-boundary-issue:")) {
+    reviewBoundaryIssue(action.split(":")[1]);
+    return;
+  } else if (action.startsWith("respond-boundary-issue:")) {
+    const [, issueId, allocationId] = action.split(":");
+    respondToBoundaryIssue(issueId, allocationId);
+    return;
   } else if (action.startsWith("start-boundary-guidance:")) {
     state.boundaryGuidance = {
       allocationId: Number(action.split(":")[1]), active: false, audio: false, error: "", position: null, result: null,
@@ -1376,6 +1486,7 @@ function handle(action, event) {
     loadPropertyDetail(action.split(":")[1]);
     return;
   } else if (action.startsWith("view-property-passport:")) {
+    state.modal = null;
     loadCompanyPropertyPassport(action.split(":")[1]);
     return;
   } else if (action === "accept-allocation") {

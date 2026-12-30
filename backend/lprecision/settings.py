@@ -72,6 +72,7 @@ INSTALLED_APPS = [
     'apps.parcels',
     'apps.allocations',
     'apps.survey_plans',
+    'apps.boundary_issues',
     'apps.master_layouts',
     'apps.records',
 ]

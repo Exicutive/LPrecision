@@ -3,7 +3,7 @@ import { brand, button, parcelSvg, status, uiIcon } from "../components.js?v=202
 import { authView } from "./auth.js?v=20261214-auth-flow-diagnostics";
 
 const platformNavigation = [["overview", "dashboard", "Platform overview"], ["companies", "estate", "Companies"], ["audit", "records", "Audit events"], ["settings", "settings", "Platform settings"]];
-const companyNavigation = [["overview", "dashboard", "Company overview"], ["estates", "estate", "Estates"], ["parcels", "parcel", "Parcels"], ["allocations", "allocation", "Allocations"], ["settings", "settings", "Company settings"]];
+const companyNavigation = [["overview", "dashboard", "Company overview"], ["estates", "estate", "Estates"], ["parcels", "parcel", "Parcels"], ["allocations", "allocation", "Allocations"], ["boundary-issues", "shield", "Boundary Issues"], ["settings", "settings", "Company settings"]];
 const empty = (title, text) => `<section class="panel"><div class="empty"><span class="empty-icon">${uiIcon("records")}</span><h2>${title}</h2><p>${text}</p></div></section>`;
 const table = (headings, rows, message) => rows.length ? `<div class="table-wrap"><table class="data-table"><thead><tr>${headings.map((heading) => `<th>${heading}</th>`).join("")}</tr></thead><tbody>${rows.join("")}</tbody></table></div>` : `<div class="empty">${message}</div>`;
 const statCard = (icon, label, value, note) => `<article class="stat-card"><span>${uiIcon(icon)} ${label}</span><strong>${value ?? 0}</strong><small>${note}</small></article>`;
@@ -230,6 +230,7 @@ function companySettings() {
     const preferences = data.notificationPreferences || {};
     const notificationOptions = [
       ["property_allocation", "Property allocation notifications", "Get an email when a property is allocated."],
+      ["boundary_issue", "Boundary issue notifications", "Get an email when a recipient reports a possible boundary discrepancy."],
     ];
     content = `<section class="panel settings-panel"><div class="panel-head"><div><p class="eyebrow">Email alerts</p><h2>Notifications</h2><p>Selected alerts are sent to active Company Admin accounts for this company.</p></div></div><form id="notification-settings-form" class="workflow-form">${notificationOptions.map(([key, title, description]) => `<label class="notification-option"><span><strong>${title}</strong><small>${description}</small></span><input type="checkbox" name="${key}" ${preferences[key] ? "checked" : ""} aria-label="${title}" /></label>`).join("")}<p class="muted">Allocation invitations to property recipients are required for claiming an allocation and are not disabled by these admin notification preferences.</p><p class="form-error" hidden role="alert"></p><div class="form-actions"><button class="button primary" type="submit">Save Changes</button></div></form></section>`;
   } else {
@@ -237,6 +238,22 @@ function companySettings() {
     content = `<section class="panel settings-panel"><div class="panel-head"><div><p class="eyebrow">Read-only record</p><h2>Company Details</h2><p>These values are managed by TerraLedger and cannot be changed here.</p></div></div><div class="detail-list"><div><span>Company ID</span><strong>${escapeHtml(company.id)}</strong></div><div><span>Registration date on TerraLedger</span><strong>${escapeHtml(created)}</strong></div><div><span>Company account status</span>${status(company.status)}</div></div></section>`;
   }
   return layout(`<div class="page-head"><div><p class="eyebrow">Company administration</p><h1>Company settings</h1><p>Manage your organisation profile, your account, and email alerts.</p></div></div>${navigation}${content}`, "Company settings");
+}
+
+function boundaryIssues() {
+  const issues = data.boundaryIssues || [];
+  const query = (state.boundaryIssueSearch || "").trim().toLowerCase();
+  const category = state.boundaryIssueCategory || "";
+  const issueStatus = state.boundaryIssueStatus || "";
+  const estateId = state.boundaryIssueEstate || "";
+  const records = issues.filter((item) => {
+    const matchesQuery = !query || [item.reference, item.plot_number, item.block, item.estate?.name].join(" ").toLowerCase().includes(query);
+    return matchesQuery && (!estateId || String(item.estate?.id) === String(estateId)) && (!category || item.category === category) && (!issueStatus || item.status === issueStatus);
+  });
+  const categories = [...new Set(issues.map((item) => item.category))];
+  const statuses = ["submitted", "under_review", "awaiting_information", "referred_to_surveyor", "resolved", "rejected"];
+  const rows = records.map((item) => `<tr><td><button class="table-link" data-action="view-boundary-issue:${item.id}"><span class="table-title">${escapeHtml(item.reference)}</span><span class="subcell">${new Date(item.submitted_at).toLocaleDateString()}</span></button></td><td>${escapeHtml(item.estate?.name || "")}</td><td>Plot ${escapeHtml(item.plot_number)}${item.block ? `<span class="subcell">Block ${escapeHtml(item.block)}</span>` : ""}</td><td>${escapeHtml(item.reporting_recipient || "")}</td><td>${escapeHtml(item.category.replaceAll("_", " "))}</td><td>${status(item.status)}</td><td>${button("Review", `view-boundary-issue:${item.id}`, "secondary", "small")}</td></tr>`);
+  return layout(`<div class="page-head"><div><p class="eyebrow">Boundary integrity</p><h1>Boundary Issues</h1><p>Recipient-reported conditions are review evidence for the parcel team.</p></div></div><section class="panel"><div class="table-toolbar"><label class="search-field"><span class="sr-only">Search reports</span><input id="boundary-issue-search" type="search" value="${escapeHtml(state.boundaryIssueSearch || "")}" placeholder="Reference or plot number" /></label><label class="filter-field">Estate<select id="boundary-issue-estate"><option value="">All estates</option>${data.estates.map((item) => `<option value="${item.id}" ${String(estateId) === String(item.id) ? "selected" : ""}>${escapeHtml(item.name)}</option>`).join("")}</select></label><label class="filter-field">Category<select id="boundary-issue-category"><option value="">All categories</option>${categories.map((value) => `<option value="${escapeHtml(value)}" ${category === value ? "selected" : ""}>${escapeHtml(value.replaceAll("_", " "))}</option>`).join("")}</select></label><label class="filter-field">Status<select id="boundary-issue-status"><option value="">All statuses</option>${statuses.map((value) => `<option value="${value}" ${issueStatus === value ? "selected" : ""}>${value.replaceAll("_", " ")}</option>`).join("")}</select></label></div>${table(["Reference", "Estate", "Plot", "Recipient", "Category", "Status", "Action"], rows, "No boundary issues match the selected filters.")}</section>`, "Boundary Issues");
 }
 
 export function adminView() {
@@ -249,6 +266,6 @@ export function adminView() {
       "Workspace unavailable",
     );
   }
-  const views = state.adminRole === "platform" ? { overview: platformOverview, companies, audit, settings: platformSettings } : { overview: companyOverview, estates, "estate-detail": estateDetail, parcels, "property-passport": companyPropertyPassport, allocations, settings: companySettings };
+  const views = state.adminRole === "platform" ? { overview: platformOverview, companies, audit, settings: platformSettings } : { overview: companyOverview, estates, "estate-detail": estateDetail, parcels, "property-passport": companyPropertyPassport, allocations, "boundary-issues": boundaryIssues, settings: companySettings };
   return (views[state.adminPage] || views.overview)();
 }

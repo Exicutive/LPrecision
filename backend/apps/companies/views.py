@@ -279,16 +279,16 @@ def company_settings(request, company_id):
                 preferences_value = json.loads(preferences_value)
             except json.JSONDecodeError:
                 return JsonResponse({"detail": "Notification preferences must be valid JSON."}, status=400)
-        if not isinstance(preferences_value, dict) or set(preferences_value) != set(NOTIFICATION_TYPES):
+        if not isinstance(preferences_value, dict) or not preferences_value or set(preferences_value).difference(NOTIFICATION_TYPES):
             return JsonResponse(
-                {"detail": "Provide a preference for each supported notification type."},
+                {"detail": "Provide supported notification preferences."},
                 status=400,
             )
         if any(type(value) is not bool for value in preferences_value.values()):
             return JsonResponse({"detail": "Notification preferences must be true or false."}, status=400)
         company.settings = {
             **company.settings,
-            "notification_preferences": preferences_value,
+            "notification_preferences": {**company.settings.get("notification_preferences", {}), **preferences_value},
         }
 
     for field in ("name", "phone", "registration_number"):
