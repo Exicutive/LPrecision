@@ -422,6 +422,9 @@
     .tl-hero h1 { font-size:clamp(48px,6vw,67px); }
     .tl-floating-note { padding:8px 10px; }
     .tl-feature-card { min-height:300px; }
+    .tl-feature-grid { grid-template-columns:repeat(2,minmax(0,1fr)); }
+    .tl-feature-company,.tl-feature-parcel,.tl-feature-passport,.tl-feature-survey,.tl-feature-map,.tl-feature-guidance,.tl-feature-verify,.tl-feature-history { grid-column:span 1; }
+    .tl-feature-passport { grid-template-columns:1fr; }
     .tl-showcase-grid { grid-template-columns:1.1fr .95fr .95fr; }
   }
   @media (max-width: 900px) {
