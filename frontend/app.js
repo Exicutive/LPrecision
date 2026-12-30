@@ -15,7 +15,7 @@ import {
   propertySurveyPlanUploadModal,
 } from "./js/views/modals.js?v=20261216-survey-provenance";
 import { invitationView, userView } from "./js/views/property.js?v=20261214-company-invitation-session-fix";
-import { publicView } from "./js/views/public.js?v=20261230-landing-page";
+import { publicView } from "./js/views/public.js?v=20261230-feature-layout-refine";
 
 const app = document.querySelector("#app");
 const apiBase = `${window.location.origin}/api`;

@@ -55,7 +55,7 @@ function guidanceMockup() {
 }
 
 function featureVisual(type) {
-  if (type === "map") return `<div class="tl-feature-map">${estateMap("tl-feature-map-svg", "feature")}<span class="tl-map-legend"><i></i> Verified boundary</span></div>`;
+  if (type === "map") return `<div class="tl-feature-map-visual">${estateMap("tl-feature-map-svg", "feature")}<span class="tl-map-legend"><i></i> Verified boundary</span></div>`;
   if (type === "passport") return `<div class="tl-feature-passport">${passportMockup()}</div>`;
   if (type === "guidance") return `<div class="tl-feature-phone">${guidanceMockup()}</div>`;
   if (type === "survey") return `<div class="tl-survey-visual"><div class="tl-survey-file"><span class="tl-pdf-icon">PDF</span><div><b>Survey plan</b><small>SP-2024-024.pdf</small></div><span class="tl-file-check">✓</span></div><div class="tl-survey-row"><span>Coordinate reference system</span><b>EPSG:4326</b></div><div class="tl-survey-row"><span>Boundary review</span><b class="tl-review-pill">Under review</b></div><div class="tl-coordinate-grid"><span>BEACON</span><span>LATITUDE</span><span>LONGITUDE</span><b>B1</b><b>6.45120</b><b>3.39110</b><b>B2</b><b>6.45120</b><b>3.39205</b></div></div>`;

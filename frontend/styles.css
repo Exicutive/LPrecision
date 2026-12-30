@@ -203,6 +203,7 @@
   .tl-feature-map .tl-feature-copy { display:grid; grid-template-columns:40px 1fr; column-gap:12px; }
   .tl-feature-map .tl-feature-index { grid-row:span 3; }
   .tl-feature-map .tl-feature-copy p { max-width:440px; }
+  .tl-feature-map-visual { position:relative; min-width:0; }
   .tl-feature-map-svg { width:calc(100% - 38px); max-height:245px; margin:14px auto 31px; border:1px solid #dce6dc; border-radius:6px; box-shadow:0 9px 20px rgba(20,55,39,.08); }
   .tl-map-legend { position:absolute; right:21px; bottom:17px; display:flex; align-items:center; gap:6px; color:#66796c; font-size:7px; }
   .tl-map-legend i { width:8px; height:8px; border:1px solid #0d806b; background:#bce9a6; }
