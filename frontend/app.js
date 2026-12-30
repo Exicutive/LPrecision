@@ -15,7 +15,7 @@ import {
   propertySurveyPlanUploadModal,
 } from "./js/views/modals.js?v=20261216-survey-provenance";
 import { invitationView, userView } from "./js/views/property.js?v=20261214-company-invitation-session-fix";
-import { publicView } from "./js/views/public.js?v=20261214-hero-card-fit";
+import { publicView } from "./js/views/public.js?v=20261230-landing-page";
 
 const app = document.querySelector("#app");
 const apiBase = `${window.location.origin}/api`;
@@ -1214,11 +1214,20 @@ function render() {
   if (state.toast) markup += `<div class="toast">${state.toast}</div>`;
   app.innerHTML = markup;
   bind();
+  const publicNav = app.querySelector(".tl-nav");
+  if (publicNav) publicNav.classList.toggle("scrolled", window.scrollY > 8);
 }
 
 function bind() {
   app.querySelectorAll("[data-action]").forEach((element) => {
     element.addEventListener("click", (event) => handle(element.dataset.action, event));
+  });
+  app.querySelectorAll(".tl-nav-links a").forEach((link) => {
+    link.addEventListener("click", () => {
+      state.publicMenuOpen = false;
+      app.querySelector(".tl-nav-links")?.classList.remove("is-open");
+      app.querySelector(".tl-menu-toggle")?.setAttribute("aria-expanded", "false");
+    });
   });
   const authForm = app.querySelector("#auth-form");
   if (authForm) {
@@ -1365,7 +1374,11 @@ function bind() {
 
 function handle(action, event) {
   const [kind, value] = action.split(":");
-  if (action === "public") {
+  if (action === "toggle-public-menu") {
+    state.publicMenuOpen = !state.publicMenuOpen;
+    render();
+    return;
+  } else if (action === "public") {
     navigateTo("public");
     return;
   } else if (action === "admin") {
@@ -1637,6 +1650,10 @@ function filterParcels() {
 }
 
 render();
+
+window.addEventListener("scroll", () => {
+  app.querySelector(".tl-nav")?.classList.toggle("scrolled", window.scrollY > 8);
+}, { passive: true });
 
 if (currentEndpoint === "property") {
   accountRequest("me")

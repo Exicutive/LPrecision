@@ -48,6 +48,7 @@ export const state = {
   authMode: ["signin", "signup", "forgot"].includes(requestedAuthMode)
     ? requestedAuthMode
     : "signin",
+  publicMenuOpen: false,
   passwordResetNotice: "",
   modal: null,
   invitationCompanyId: null,
