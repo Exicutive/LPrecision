@@ -1,12 +1,12 @@
-import { currentEndpoint, data, state } from "./js/data.js?v=20261230-auth-session-hardening";
+import { currentEndpoint, data, state } from "./js/data.js?v=20261230-auth-session-timeout";
 import {
   API_REQUEST_TIMEOUT_MS,
   API_UPLOAD_TIMEOUT_MS,
   fetchJsonWithTimeout,
   fetchWithTimeout,
-} from "./js/api-request.js?v=20261230-auth-session-hardening";
-import { adminView } from "./js/views/admin.js?v=20261230-auth-session-hardening";
-import { authView } from "./js/views/auth.js?v=20261230-auth-session-hardening";
+} from "./js/api-request.js?v=20261230-auth-session-timeout";
+import { adminView } from "./js/views/admin.js?v=20261230-auth-session-timeout";
+import { authView } from "./js/views/auth.js?v=20261230-auth-session-timeout";
 import {
   allocationModal,
   boundaryGuidanceModal,
@@ -20,9 +20,9 @@ import {
   boundaryIssueDetailModal,
   propertySurveyPlanUploadModal,
   signOutConfirmationModal,
-} from "./js/views/modals.js?v=20261230-auth-session-hardening";
-import { invitationView, userView } from "./js/views/property.js?v=20261230-auth-session-hardening";
-import { publicView } from "./js/views/public.js?v=20261230-desktop-feature-grid";
+} from "./js/views/modals.js?v=20261230-auth-session-timeout";
+import { invitationView, userView } from "./js/views/property.js?v=20261230-auth-session-timeout";
+import { publicView } from "./js/views/public.js?v=20261230-auth-session-timeout";
 
 const app = document.querySelector("#app");
 const apiBase = `${window.location.origin}/api`;

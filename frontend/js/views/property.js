@@ -1,4 +1,4 @@
-import { state } from "../data.js?v=20261230-auth-session-hardening";
+import { state } from "../data.js?v=20261230-auth-session-timeout";
 import { brand, button, parcelSvg, status, uiIcon } from "../components.js?v=20261026";
 
 const empty = (title, text) => `<section class="panel resident-empty-state"><div class="empty"><span class="empty-icon">${uiIcon("records")}</span><h2>${title}</h2><p>${text}</p></div></section>`;

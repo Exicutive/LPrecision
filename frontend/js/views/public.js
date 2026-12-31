@@ -1,5 +1,5 @@
 import { brand, uiIcon } from "../components.js?v=20261026";
-import { state } from "../data.js?v=20261230-auth-session-hardening";
+import { state } from "../data.js?v=20261230-auth-session-timeout";
 
 const featureCopy = [
   ["company", "Multi-company administration", "Give each organisation its own estates, records and authorised workspace."],
