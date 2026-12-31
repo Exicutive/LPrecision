@@ -6,9 +6,9 @@ globalThis.window = {
   location: { pathname: "/workspace/", search: "" },
 };
 
-const { state } = await import("../js/data.js?v=20261230-auth-session-timeout");
+const { state } = await import("../js/data.js?v=20261231-auth-entry");
 const { signOutConfirmationModal } = await import(
-  "../js/views/modals.js?v=20261230-auth-session-timeout"
+  "../js/views/modals.js?v=20261231-auth-entry"
 );
 
 test("a stalled API request times out with a recoverable error", async () => {

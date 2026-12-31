@@ -1,4 +1,4 @@
-import { data, state } from "../data.js?v=20261230-auth-session-timeout";
+import { data, state } from "../data.js?v=20261231-auth-entry";
 import { button, uiIcon } from "../components.js?v=20261026";
 
 const recordsApi = `${window.location.origin}/api/records`;

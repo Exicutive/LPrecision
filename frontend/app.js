@@ -1,12 +1,12 @@
-import { currentEndpoint, data, state } from "./js/data.js?v=20261230-auth-session-timeout";
+import { currentEndpoint, data, state } from "./js/data.js?v=20261231-auth-entry";
 import {
   API_REQUEST_TIMEOUT_MS,
   API_UPLOAD_TIMEOUT_MS,
   fetchJsonWithTimeout,
   fetchWithTimeout,
-} from "./js/api-request.js?v=20261230-auth-session-timeout";
-import { adminView } from "./js/views/admin.js?v=20261230-auth-session-timeout";
-import { authView } from "./js/views/auth.js?v=20261230-auth-session-timeout";
+} from "./js/api-request.js?v=20261231-auth-entry";
+import { adminView } from "./js/views/admin.js?v=20261231-auth-entry";
+import { authView } from "./js/views/auth.js?v=20261231-auth-entry";
 import {
   allocationModal,
   boundaryGuidanceModal,
@@ -20,9 +20,9 @@ import {
   boundaryIssueDetailModal,
   propertySurveyPlanUploadModal,
   signOutConfirmationModal,
-} from "./js/views/modals.js?v=20261230-auth-session-timeout";
-import { invitationView, userView } from "./js/views/property.js?v=20261230-auth-session-timeout";
-import { publicView } from "./js/views/public.js?v=20261230-auth-session-timeout";
+} from "./js/views/modals.js?v=20261231-auth-entry";
+import { invitationView, userView } from "./js/views/property.js?v=20261231-auth-entry";
+import { publicView } from "./js/views/public.js?v=20261231-auth-entry";
 
 const app = document.querySelector("#app");
 const apiBase = `${window.location.origin}/api`;

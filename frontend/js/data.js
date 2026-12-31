@@ -23,7 +23,10 @@ export const currentEndpoint = window.location.pathname.includes("/workspace/")
 const requestedAuthMode = new URLSearchParams(window.location.search).get("auth");
 
 export const state = {
-  authStatus: currentEndpoint === "public" ? "unauthenticated" : "initializing",
+  authStatus:
+    currentEndpoint === "public" || currentEndpoint === "property"
+      ? "unauthenticated"
+      : "initializing",
   view:
     currentEndpoint === "admin"
       ? "auth"

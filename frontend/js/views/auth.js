@@ -1,5 +1,5 @@
 import { brand, uiIcon } from "../components.js?v=20261026";
-import { currentEndpoint, state } from "../data.js?v=20261230-auth-session-timeout";
+import { currentEndpoint, state } from "../data.js?v=20261231-auth-entry";
 
 const escapeHtml = (value) => String(value ?? "").replace(/[&<>"']/g, (character) => ({
   "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
