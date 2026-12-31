@@ -1,4 +1,10 @@
 import { currentEndpoint, data, state } from "./js/data.js?v=20261230-auth-session-hardening";
+import {
+  API_REQUEST_TIMEOUT_MS,
+  API_UPLOAD_TIMEOUT_MS,
+  fetchJsonWithTimeout,
+  fetchWithTimeout,
+} from "./js/api-request.js?v=20261230-auth-session-hardening";
 import { adminView } from "./js/views/admin.js?v=20261230-auth-session-hardening";
 import { authView } from "./js/views/auth.js?v=20261230-auth-session-hardening";
 import {
@@ -22,6 +28,7 @@ const app = document.querySelector("#app");
 const apiBase = `${window.location.origin}/api`;
 const accountApi = `${apiBase}/accounts`;
 const recordsApi = `${apiBase}/records`;
+const AUTH_INITIALIZATION_TIMEOUT_MS = 12_000;
 let boundaryGuidanceWatchId = null;
 let authGeneration = 0;
 let sessionInvalidationStarted = false;
@@ -123,14 +130,18 @@ function invitationAuthMode() {
 }
 
 async function getCsrfToken() {
-  const response = await fetch(`${accountApi}/csrf/`, { credentials: "include" });
+  const response = await fetchWithTimeout(`${accountApi}/csrf/`, { credentials: "include" });
   if (!response.ok) throw new Error("Could not initialize secure account access.");
   const token = cookieValue("csrftoken");
   if (!token) throw new Error("Could not read the security token. Refresh and try again.");
   return token;
 }
 
-async function accountRequest(path, { method = "GET", payload } = {}) {
+async function accountRequest(path, {
+  method = "GET",
+  payload,
+  timeoutMs = API_REQUEST_TIMEOUT_MS,
+} = {}) {
   const authGenerationAtRequest = authGeneration;
   const headers = { Accept: "application/json" };
   if (payload !== undefined) {
@@ -138,15 +149,13 @@ async function accountRequest(path, { method = "GET", payload } = {}) {
     headers["X-CSRFToken"] = await getCsrfToken();
   }
 
-  const response = await fetch(`${accountApi}/${path}/`, {
+  const { response, isJson, result } = await fetchJsonWithTimeout(`${accountApi}/${path}/`, {
     method,
     headers,
     credentials: "include",
     body: payload === undefined ? undefined : JSON.stringify(payload),
-  });
+  }, timeoutMs);
   const endpoint = path.split("?", 1)[0];
-  const isJson = (response.headers.get("content-type") || "").toLowerCase().includes("application/json");
-  const result = isJson ? await response.json().catch(() => ({})) : {};
   if (!isJson) {
     const sessionEnded = protectedAccountEndpoints.has(endpoint)
       && (response.redirected || response.ok || response.status === 401);
@@ -321,14 +330,13 @@ async function recordsRequest(path, { method = "GET", payload, formData } = {}) 
     if (payload !== undefined) headers["Content-Type"] = "application/json";
     headers["X-CSRFToken"] = await getCsrfToken();
   }
-  const response = await fetch(requestUrl, {
+  const requestTimeoutMs = formData === undefined ? API_REQUEST_TIMEOUT_MS : API_UPLOAD_TIMEOUT_MS;
+  const { response, isJson, result } = await fetchJsonWithTimeout(requestUrl, {
     method,
     headers,
     credentials: "include",
     body: formData === undefined ? (payload === undefined ? undefined : JSON.stringify(payload)) : formData,
-  });
-  const isJson = (response.headers.get("content-type") || "").toLowerCase().includes("application/json");
-  const result = isJson ? await response.json().catch(() => ({})) : {};
+  }, requestTimeoutMs);
   if (!isJson) {
     const sessionEnded = state.authStatus === "authenticated"
       && (response.redirected || response.ok || response.status === 401);
@@ -1887,7 +1895,7 @@ window.addEventListener("scroll", () => {
 }, { passive: true });
 
 if (currentEndpoint === "property") {
-  accountRequest("me")
+  accountRequest("me", { timeoutMs: AUTH_INITIALIZATION_TIMEOUT_MS })
     .then(async ({ user }) => {
       acceptAuthenticatedUser(user);
       if (state.companyAdminInvitationToken) {
@@ -1954,7 +1962,7 @@ if (currentEndpoint === "admin") {
         render();
       });
   }
-  accountRequest("me")
+  accountRequest("me", { timeoutMs: AUTH_INITIALIZATION_TIMEOUT_MS })
     .then(({ user }) => {
       acceptAuthenticatedUser(user);
       return openAdminWorkspace(user);
